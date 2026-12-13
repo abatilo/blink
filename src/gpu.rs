@@ -32,10 +32,10 @@ impl Device {
 
     pub fn check(&self) -> Result<()> {
         let kernel = self.module.load_function("check_formats")?;
-        let mut output = self.stream.alloc_zeros::<f32>(48)?;
+        let mut output = self.stream.alloc_zeros::<f32>(112)?;
         let config = LaunchConfig {
             grid_dim: (1, 1, 1),
-            block_dim: (16, 1, 1),
+            block_dim: (32, 1, 1),
             shared_mem_bytes: 0,
         };
         unsafe {
@@ -64,9 +64,20 @@ impl Device {
                 "recurrent sigmoid mismatch at {index}"
             );
         }
+        let quantized = [
+            0., 0., 0.5, 1., 1., 1., 1.5, 2., 2., 2., 3., 4., 4., 4., 6., -6.,
+        ];
+        for (block, factor) in [1., -0.5, 0., 0.].iter().enumerate() {
+            for (index, value) in quantized.iter().enumerate() {
+                ensure!(
+                    values[48 + 16 * block + index] == factor * value,
+                    "NVFP4 activation mismatch at {block}:{index}"
+                );
+            }
+        }
         let (free, total) = self.context.mem_get_info()?;
         println!(
-            "{} sm_120 free_bytes={free} total_bytes={total} nvfp4=ok mxfp8=ok recurrent_gate=ok",
+            "{} sm_120 free_bytes={free} total_bytes={total} nvfp4=ok mxfp8=ok recurrent_gate=ok activations=ok",
             self.context.name()?
         );
         Ok(())

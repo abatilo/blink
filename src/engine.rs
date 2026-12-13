@@ -224,7 +224,9 @@ impl Engine {
             self.mix(run)?;
             self.launch("route_logits", run, 33, 256)?;
             self.launch("route", run, 1, 256)?;
+            self.launch("pack_gate_input", run, 4, 256)?;
             self.launch("expert_up", run, 576, 256)?;
+            self.launch("pack_down_input", run, 8, 256)?;
             self.launch("expert_down", run, 2304, 256)?;
             self.launch("combine", run, 8, 256)?;
             self.launch("inject", run, 32, 256)?;

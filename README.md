@@ -57,8 +57,10 @@ to measure latency because CUDA timing events add overhead.
 
 The reference for layer order, normalization and cache behavior is the
 [Transformers implementation](https://github.com/huggingface/transformers/blob/2f1c5dc47ad0f1e3f3456cd6925f070258a54f0b/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py).
-Blink reads the low-precision weights in place and uses BF16 activations
-with floating-point accumulation. It uses greedy selection.
+Blink reads the low-precision weights in place. It quantizes the routed
+expert inputs to NVFP4 in groups of 16 using the checkpoint's calibration.
+The shared experts and attention projections take BF16 inputs. Blink uses
+floating-point accumulation and greedy selection.
 
 ## Serve a conversation
 

@@ -3,6 +3,14 @@
 #include <math_constants.h>
 #include <cub/block/block_reduce.cuh>
 
+template<int Columns>
+struct alignas(16) Activations {
+    Byte data[Columns / 2];
+    Byte scales[Columns / 16];
+
+    __device__ Matrix matrix() const { return {data, scales}; }
+};
+
 struct alignas(128) Row {
     BF residual[8192];
     BF normalized[8192];
@@ -23,6 +31,8 @@ struct alignas(128) Row {
     BF intermediate[9][512];
     BF expert_output[9][2048];
     int selected[512];
+    Activations<2048> routed;
+    Activations<512> down[8];
 };
 
 struct History {
@@ -130,13 +140,13 @@ __device__ float fp4_at(Matrix weights, int index) {
     return decode_fp4(code) * decode_fp8(weights.scales[index / 16]);
 }
 
-__device__ float dot_fp4(ExpertMatrix weights, int row, int columns, const BF *input) {
+__device__ float dot_fp4(ExpertMatrix weights, int row, int columns, Matrix input) {
     float value = 0;
     for (int index = threadIdx.x % 32; index < columns; index += 32) {
         float weight = fp4_at(weights.matrix, row * columns + index);
-        value = fmaf(weight, float(input[index]), value);
+        value = fmaf(weight, fp4_at(input, index), value);
     }
-    return sum_warp(value) * *weights.scale;
+    return sum_warp(value) * (*weights.scale * *weights.input_scale);
 }
 
 __device__ int warp_row() {
