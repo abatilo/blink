@@ -1,0 +1,20 @@
+## Intent & Decisions
+Protect the single-stream loader against reuse of a pinned buffer while a copy is pending.
+
+## Actions & Verification
+Reproduced a device hash mismatch at offset 12532746240 with the 82b273f direct load. Stopped and verified the sandbox. Formatting, Clippy and all six CPU tests passed.
+
+## Errors & Mistakes
+Assumed PinnedHostSlice recorded an event on every copy. cudarc 0.19.10 checks is_managing_stream_synchronization before recording an event, which is false for one stream. The first upload time cannot count as valid.
+
+## Attempts & Outcomes
+None
+
+## Findings & Constraints
+Release the transfer queue lock before synchronizing. Workers can still receive and hash data in parallel. Retain pointer table storage until the upload completes.
+
+## Relevant Files & Commits
+82b273f includes the readback reproduction. See cudarc driver safe/core.rs SyncOnDrop and HostSlice implementations.
+
+## Open Questions
+Repeat complete readback on both paths in the next published image.
