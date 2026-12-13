@@ -112,9 +112,23 @@ impl Downloads<'_> {
     }
 }
 
-fn spool(parts: &[Part], downloads: &Downloads<'_>, slot: usize) -> Result<File> {
+const DISK_ALIGNMENT: usize = 4096;
+
+fn aligned(bytes: &mut [u8], length: usize) -> &mut [u8] {
+    let start = bytes.as_ptr().align_offset(DISK_ALIGNMENT);
+    &mut bytes[start..start + length]
+}
+
+fn scratch_file(uncached: bool) -> Result<File> {
     let path = std::env::temp_dir().join(format!("blink-{}", std::process::id()));
-    let file = File::options()
+    let mut options = File::options();
+    if uncached {
+        #[cfg(target_os = "linux")]
+        options.custom_flags(libc::O_DIRECT);
+        #[cfg(not(target_os = "linux"))]
+        anyhow::bail!("uncached file staging requires Linux");
+    }
+    let file = options
         .read(true)
         .write(true)
         .create_new(true)
@@ -122,18 +136,39 @@ fn spool(parts: &[Part], downloads: &Downloads<'_>, slot: usize) -> Result<File>
         .open(&path)
         .context("create scratch file")?;
     remove_file(path)?;
+    Ok(file)
+}
+
+fn write_range(
+    file: &File,
+    part: &Part,
+    reader: &mut dyn Read,
+    buffer: &mut [u8],
+    uncached: bool,
+) -> Result<()> {
+    let start = part.file_offset(uncached);
+    for position in (0..part.bytes).step_by(buffer.len()) {
+        let length = buffer.len().min(part.bytes - position);
+        reader.read_exact(&mut buffer[..length])?;
+        let written = if uncached {
+            length.next_multiple_of(DISK_ALIGNMENT)
+        } else {
+            length
+        };
+        buffer[length..written].fill(0);
+        file.write_all_at(&buffer[..written], start + position as u64)
+            .context("write scratch file")?;
+    }
+    Ok(())
+}
+
+fn spool(parts: &[Part], downloads: &Downloads<'_>, slot: usize, uncached: bool) -> Result<File> {
+    let file = scratch_file(uncached)?;
     parts.par_iter().try_for_each_init(
-        || vec![0; slot],
+        || vec![0; slot + DISK_ALIGNMENT - 1],
         |buffer, part| {
             downloads.stream(part, |reader| {
-                for position in (0..part.bytes).step_by(slot) {
-                    let length = slot.min(part.bytes - position);
-                    let chunk = &mut buffer[..length];
-                    reader.read_exact(chunk)?;
-                    file.write_all_at(chunk, (part.destination + position) as u64)
-                        .context("write scratch file")?;
-                }
-                Ok(())
+                write_range(&file, part, reader, aligned(buffer, slot), uncached)
             })
         },
     )?;
@@ -249,10 +284,14 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
         settings.workers * settings.slot / MIB,
         settings.storage != Storage::Direct
     );
+    let uncached = settings.storage == Storage::UncachedFile;
     let file = if settings.storage != Storage::Direct {
-        let file = pool.install(|| spool(&parts, &downloads, settings.slot))?;
+        let file = pool.install(|| spool(&parts, &downloads, settings.slot, uncached))?;
         eprintln!("downloaded_to_file={:.3}", transfer.elapsed().as_secs_f64());
-        if settings.storage == Storage::SyncedFile {
+        if matches!(
+            settings.storage,
+            Storage::SyncedFile | Storage::UncachedFile
+        ) {
             let sync = Instant::now();
             file.sync_all().context("sync scratch file")?;
             eprintln!("sync_file={:.3}", sync.elapsed().as_secs_f64());
@@ -280,7 +319,8 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
                     &uploaded,
                     &mut FileReader {
                         file,
-                        offset: part.destination as u64,
+                        offset: part.file_offset(uncached),
+                        uncached,
                     },
                 )
             } else {
@@ -334,19 +374,67 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
 struct FileReader<'a> {
     file: &'a File,
     offset: u64,
+    uncached: bool,
 }
 
 impl Read for FileReader<'_> {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
-        let count = self.file.read_at(bytes, self.offset)?;
-        self.offset += count as u64;
-        Ok(count)
+        let length = bytes.len();
+        if self.uncached
+            && (!length.is_multiple_of(DISK_ALIGNMENT)
+                || bytes.as_ptr().align_offset(DISK_ALIGNMENT) != 0)
+        {
+            let padded = length.next_multiple_of(DISK_ALIGNMENT);
+            let mut storage = vec![0; padded + DISK_ALIGNMENT - 1];
+            let buffer = aligned(&mut storage, padded);
+            self.file.read_exact_at(buffer, self.offset)?;
+            bytes.copy_from_slice(&buffer[..length]);
+        } else {
+            self.file.read_exact_at(bytes, self.offset)?;
+        }
+        self.offset += length as u64;
+        Ok(length)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scratch_padding_stays_out_of_weight_bytes() {
+        let file = scratch_file(false).unwrap();
+        let mut parts = plan::requests(&Checkpoint::pinned().unwrap(), BLOCK).unwrap();
+        let mut storage = vec![0xff; 2 * DISK_ALIGNMENT - 1];
+        let slot = aligned(&mut storage, DISK_ALIGNMENT);
+        assert_eq!(slot.as_ptr().align_offset(DISK_ALIGNMENT), 0);
+        for (index, length) in [(1, 13), (0, DISK_ALIGNMENT + 11)] {
+            let part = &mut parts[index];
+            part.bytes = length;
+            let input = vec![index as u8 + 1; length];
+            write_range(&file, part, &mut &input[..], slot, true).unwrap();
+            assert!(
+                slot[length % DISK_ALIGNMENT..]
+                    .iter()
+                    .all(|&byte| byte == 0)
+            );
+        }
+        file.sync_all().unwrap();
+        for (index, part) in parts[..2].iter().enumerate() {
+            let mut reader = FileReader {
+                file: &file,
+                offset: part.file_offset(true),
+                uncached: true,
+            };
+            let mut restored = Vec::new();
+            while restored.len() < part.bytes {
+                let length = slot.len().min(part.bytes - restored.len());
+                reader.read_exact(&mut slot[..length]).unwrap();
+                restored.extend_from_slice(&slot[..length]);
+            }
+            assert_eq!(restored, vec![index as u8 + 1; part.bytes]);
+        }
+    }
 
     #[test]
     fn only_payload_reads_advance_download_times() {

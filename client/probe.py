@@ -168,10 +168,13 @@ def main() -> None:
     storage = parser.add_mutually_exclusive_group()
     storage.add_argument("--file", action="store_true")
     storage.add_argument("--sync-file", action="store_true")
+    storage.add_argument("--uncached-file", action="store_true")
     arguments = parser.parse_args()
     options = ["--file"] if arguments.file else []
     if arguments.sync_file:
         options.append("--sync-file")
+    if arguments.uncached_file:
+        options.append("--uncached-file")
     with launch(arguments.digest, options) as (sandbox, start):
         running = time.monotonic() - start
         with connect(sandbox, start + 180) as client:

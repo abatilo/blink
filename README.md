@@ -54,8 +54,12 @@ error. A successful trial prints timings and token counts as JSON on
 standard output. The follow-up timer starts when the client submits the
 tool result. Add `--file` to stage weights in an unlinked temporary file.
 Use `--sync-file` to wait for the filesystem to flush the file before reading it.
-Both file modes need at least 34 GB of temporary space. The reported
-transfer time includes staging, any requested flush and the upload.
+Use `--uncached-file` on Linux to request direct disk I/O with `O_DIRECT`
+and flush the file before reading. This mode fails if the filesystem
+rejects direct I/O. It uses aligned blocks in the temporary file and
+excludes padding from the hashes and GPU copies. All three file modes
+need at least 34 GB of temporary space. The reported transfer time
+includes staging, any requested flush and the upload.
 
 The client sends only the request body through authenticated process
 execution. The OpenAI SDK uses an in-process HTTP transport. It connects

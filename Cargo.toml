@@ -10,6 +10,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 cudarc = { version = "0.19.10", default-features = false, features = ["std", "driver", "nvrtc", "cuda-12090", "dynamic-loading"] }
 hex = "0.4"
 jsonschema = { version = "0.64", default-features = false }
+libc = "0.2"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -9,6 +9,7 @@ pub enum Storage {
     Direct,
     File,
     SyncedFile,
+    UncachedFile,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -28,16 +29,18 @@ impl Settings {
             storage: Storage::Direct,
         };
         for option in arguments {
-            if matches!(option.as_str(), "--file" | "--sync-file") {
+            let storage = match option.as_str() {
+                "--file" => Some(Storage::File),
+                "--sync-file" => Some(Storage::SyncedFile),
+                "--uncached-file" => Some(Storage::UncachedFile),
+                _ => None,
+            };
+            if let Some(mode) = storage {
                 ensure!(
                     options.storage == Storage::Direct,
                     "choose a single file mode"
                 );
-                options.storage = if option == "--file" {
-                    Storage::File
-                } else {
-                    Storage::SyncedFile
-                };
+                options.storage = mode;
             } else if let Some(value) = option.strip_prefix("--workers=") {
                 options.workers = value.parse()?;
             } else if let Some(value) = option.strip_prefix("--range-mib=") {
@@ -74,6 +77,14 @@ pub struct Part {
 }
 
 impl Part {
+    pub fn file_offset(&self, uncached: bool) -> u64 {
+        if uncached {
+            (self.first_block * BLOCK) as u64
+        } else {
+            self.destination as u64
+        }
+    }
+
     pub fn hashes(&self) -> &'static [[u8; 32]] {
         let end = self.first_block + self.bytes.div_ceil(BLOCK);
         &HASHES.as_chunks::<32>().0[self.first_block..end]
@@ -135,7 +146,12 @@ mod tests {
         for (size, count) in [(16, 2002), (32, 1006), (64, 507), (128, 258), (256, 134)] {
             let parts = requests(&checkpoint, size * MIB).unwrap();
             assert_eq!(parts.len(), count);
+            let mut file_end = 0;
             for part in parts {
+                let start = part.file_offset(true);
+                assert!(start.is_multiple_of(BLOCK as u64) && start >= file_end);
+                file_end = start + part.bytes.next_multiple_of(BLOCK) as u64;
+                assert_eq!(part.file_offset(false), part.destination as u64);
                 for offset in (0..part.bytes).step_by(BLOCK) {
                     let index = offset / BLOCK;
                     let block = &blocks[part.first_block + index];
@@ -166,8 +182,18 @@ mod tests {
             Settings::parse(&["--sync-file".into()]).unwrap().storage,
             Storage::SyncedFile
         );
-        assert!(Settings::parse(&["--file".into(), "--sync-file".into()]).is_err());
-        assert!(Settings::parse(&["--sync-file".into(), "--file".into()]).is_err());
+        assert_eq!(
+            Settings::parse(&["--uncached-file".into()])
+                .unwrap()
+                .storage,
+            Storage::UncachedFile
+        );
+        let modes = ["--file", "--sync-file", "--uncached-file"];
+        for left in modes {
+            for right in modes {
+                assert!(Settings::parse(&[left.into(), right.into()]).is_err());
+            }
+        }
     }
 
     #[test]

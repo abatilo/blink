@@ -133,6 +133,7 @@ dependencies = [
  "cudarc",
  "hex",
  "jsonschema",
+ "libc",
  "rayon",
  "serde",
  "serde_json",
