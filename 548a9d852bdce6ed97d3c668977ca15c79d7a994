@@ -1,0 +1,20 @@
+## Intent & Decisions
+Keep early client cancellation and require a complete, successful relay before the SDK returns a result.
+
+## Actions & Verification
+Rechecked the affected sandbox and confirmed closure. Reproduced three errors before changing the client. All seven tests, a separate fragmented response and HTTP 400 and 429 probes, Ruff and formatting passed locally afterward.
+
+## Errors & Mistakes
+The previous client let the SDK close before reading the process result. Trial 50 at 131072 tokens raised Cannot write to stdin: stream has failed even though the server logged a stop. The answer was lost. Count that trial as a failure.
+
+## Attempts & Outcomes
+Simulated an already exited Process and failed input with the pinned SDK. The original code masked a missing marker and nonzero exit with the same error. A local trial stub needed a poll method.
+
+## Findings & Constraints
+The process object caches its exit code lazily. Poll on early close, allow the process to finish between polling and writing, and require its exit status even if writing fails. The final marker comes only after the guest sent one and exited successfully.
+
+## Relevant Files & Commits
+82d5512 first checked the marker. src/relay.rs exits on explicit cancellation or when the local response ends. Keep early close effective during prefill.
+
+## Open Questions
+Recheck the affected prompt and fresh-session isolation on the pinned image.
