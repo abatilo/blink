@@ -1,0 +1,20 @@
+## Intent & Decisions
+Measure the text-only checkpoint on held-out coding and tool tasks. Preserve the first 100 in each sample. Use the remaining 64 coding tasks and 100 more tools to investigate an inconclusive comparison. The 364 per-task rows belong with the report so its counts remain auditable.
+
+## Actions & Verification
+Ran the revision-pinned FP8 model via vLLM and Blink f30caef via its public CI image in separate temporary RTX PRO 6000 sandboxes. Verified termination. Graded both sets in WebAssembly with 164 positive and 168 negative controls. Rechecked per-task flags, normalized token hashes and all seven minimal counterexamples. Parsed the published reference example. No raw conversations or credentials are in the results.
+
+## Errors & Mistakes
+The first telemetry collection left its exit status ambiguous after an internal sampling timeout. A separate one-minute sample completed with 120 readings. Only that sample is in the resource table.
+
+## Attempts & Outcomes
+Blink passed 94 of 100 coding tasks versus 97. The expanded result was 150 versus 153 of 164. The 95 percent lower bound still misses the target. Both models passed all 200 tool calls and answers.
+
+## Findings & Constraints
+The FP8 engine uses token IDs with tokenizer initialization disabled. Explicit stop IDs and a fresh batch at the expansion boundary preserve the original protocol. The second look at the same tasks is descriptive. The synthetic tools cover only five request families.
+
+## Relevant Files & Commits
+ca2762d fixes the expansion order. f30caef is the measured kernel revision. quality/evaluate.py defines grading and resampling. validation/README.md describes the independent implementation check.
+
+## Open Questions
+Generalization to other coding tasks and more diverse tool conversations remains unproven. Neither sample establishes the proposed two-point coding margin.
