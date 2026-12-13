@@ -1,0 +1,20 @@
+## Intent & Decisions
+Use a single GPU reduction for chat and teacher-forced scoring. Make the full sequence of input prefixes reproducible over stdin with the score command.
+
+## Actions & Verification
+Compiled for SM120a locally, ran formatting, Clippy with warnings denied and all 19 tests. Each predict request now independently checks its initial GPU selection against a complete host scan. The GPU checks run on the CI artifact.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Reading all 248320 scores on each chat step meant copying nearly one megabyte even when a client needed only the winning ID. Copy one ID for chat. Allocate multi-position score storage only for fixed-input comparisons.
+
+## Findings & Constraints
+A nonfinite score poisons the reduction and produces an invalid ID which the controller checks before reuse. The smallest index wins ties. Sending many forced input positions can diverge from free generation by design.
+
+## Relevant Files & Commits
+84e0206 contains the current expert path. src/tokenizer.rs sets the vocabulary contract. cuda/runtime.cuh and src/engine.rs must agree on the 88-byte parameter structure.
+
+## Open Questions
+Compare scores to independent forward passes. Timing on instrumented requests includes profiling overhead.
