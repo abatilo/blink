@@ -1,0 +1,20 @@
+## Intent & Decisions
+Qualify 131072 tokens including a reserved completion before testing larger contexts. Pin the same image as the paired startup test and use the client that checks relay exit.
+
+## Actions & Verification
+Ran three fresh private GPU sandboxes after the client fix and verified all three closures. Matched every returned answer to its fixture hash and server log. All 100 exact retrievals, 20 one-token overflows and 20 fresh sessions passed. The four distinct project seeds passed at 131072. Validated 74 local documentation links and all CSV identities. The largest of 360 one-second readings was 38897 MiB.
+
+## Errors & Mistakes
+The previous client lost the final pilot reply. We could not recover its content from the guest log. Preserve it as failed. The first 512-token project evaluation dropped a length-limited reply. The replay shows extra prose. The 32768-token project also failed the strict format.
+
+## Attempts & Outcomes
+Replayed every retrieval case after fixing the race rather than substituting an isolated retry. The former failure now passes. Used separate seeds for each position of the active service file.
+
+## Findings & Constraints
+Chunk size 1024 applies to this context test. Short startup trials use the default of 256. The client starts its long-prompt timer after the model is ready. The token budget includes the answer reservation. Timing a seven-digit output gives limited decode evidence.
+
+## Relevant Files & Commits
+548a9d8 fixes stream completion. 0208cb7 supplies the image. client/retrieval.py defines both prompt families. The trial hashes cover the UTF-8 user prompt and formatted little-endian token IDs.
+
+## Open Questions
+Check 262144, 524288 and 1048576 independently. Repeated synthetic lookups do not establish general long-session capability.
