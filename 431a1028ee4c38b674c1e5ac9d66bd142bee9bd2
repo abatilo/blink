@@ -1,0 +1,20 @@
+## Intent & Decisions
+Give maintainers a way to trace a weight range and a prompt from the published image into the GPU and back to the client.
+
+## Actions & Verification
+Rebuilt the layout in memory from all nine pinned headers. All 124352 offsets matched and were distinct. Checked tensor alignment, counts of copies by span, four capacity estimates, compiled structure sizes and 63 local documentation links.
+
+## Errors & Mistakes
+An initial link check assumed that all directories needed a README. Links to directory listings are valid and the corrected check passed.
+
+## Attempts & Outcomes
+Compared a host calculation of structure sizes using 16-bit storage and a 16-byte vector with CUDA workspace measurements and the guest log. This checks the arithmetic only.
+
+## Findings & Constraints
+Allocation totals describe serve with one row of vocabulary scores. The score command can expand its scratch. The kernel overwrites the first index key in each full group with its pooled key. The cache still reserves a slot for each token.
+
+## Relevant Files & Commits
+src/engine.rs owns chunk size, launch order and allocations. cuda/runtime.cuh defines device layout. model/layout.py defines type and shape checks. 548a9d8 makes relay exit part of acceptance.
+
+## Open Questions
+Check a measured memory sample at each longer context before advertising that window.
