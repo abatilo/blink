@@ -2,8 +2,9 @@ import json
 import re
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from itertools import chain
 
 import httpx
 from cwsandbox import (
@@ -104,18 +105,48 @@ def cancel(process: Process) -> None:
             process.cancel()
 
 
+def events(chunks: Iterable[str]) -> Iterator[bytes]:
+    pending = ""
+    for chunk in chunks:
+        pending = (pending + chunk).replace("\r\n", "\n")
+        while "\n\n" in pending:
+            event, _, pending = pending.partition("\n\n")
+            if event.startswith(":"):
+                continue
+            label, separator, data = event.partition(":")
+            if label != "data" or not separator:
+                raise ValueError("invalid Blink event")
+            payload = data.lstrip(" ")
+            if payload == "[DONE]":
+                yield b"data: [DONE]\n\n"
+                return
+            if not payload.startswith("{"):
+                raise ValueError("invalid Blink payload")
+            yield (event + "\n\n").encode()
+    raise RuntimeError("stream closed before [DONE]")
+
+
 class RelayStream(httpx.SyncByteStream):
-    def __init__(self, process: Process, initial: str, deadline: float) -> None:
+    def __init__(
+        self, process: Process, initial: str, deadline: float, status: int
+    ) -> None:
         self.process = process
         self.initial = initial
         self.deadline = deadline
+        self.status = status
+
+    def chunks(self) -> Iterator[str]:
+        for part in chain((self.initial,), self.process.stdout):
+            remaining(self.deadline)
+            if part:
+                yield part
 
     def __iter__(self) -> Iterator[bytes]:
-        if self.initial:
-            yield self.initial.encode()
-        for part in self.process.stdout:
-            remaining(self.deadline)
-            yield part.encode()
+        if self.status == 200:
+            yield from events(self.chunks())
+        else:
+            for part in self.chunks():
+                yield part.encode()
         result = self.process.result(timeout=remaining(self.deadline))
         if result.returncode != 0:
             raise RuntimeError(f"relay exited with {result.returncode}")
@@ -163,7 +194,7 @@ class Relay(httpx.BaseTransport):
                     return httpx.Response(
                         status,
                         headers={"content-type": kind},
-                        stream=RelayStream(process, rest, self.deadline),
+                        stream=RelayStream(process, rest, self.deadline, status),
                     )
             raise RuntimeError("relay closed before HTTP status")
         except BaseException:
