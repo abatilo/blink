@@ -1,4 +1,4 @@
-use crate::engine::{self, CHUNK, Engine};
+use crate::engine::{self, Engine};
 use crate::output::{Delta, Output};
 use crate::tokenizer::{Chat, Message, Tokenizer};
 use crate::tools::{Invocation, Tools};
@@ -173,7 +173,7 @@ impl Stream {
 }
 
 pub struct Session {
-    pub tokenizer: Tokenizer,
+    tokenizer: Tokenizer,
     engine: Engine,
     previous: Option<Prefix>,
 }
@@ -189,6 +189,10 @@ impl Session {
         })
     }
 
+    pub fn prepare(&self, request: Request) -> Result<Prepared> {
+        request.prepare(&self.tokenizer, self.engine.capacity())
+    }
+
     pub fn generate(&mut self, request: Prepared, stream: &Stream) -> Result<()> {
         let cached = reusable(
             self.previous.take().as_ref(),
@@ -202,15 +206,16 @@ impl Session {
         let mut tokens = request.tokens;
         let prompt = tokens.len();
         let mut remaining = &tokens[cached..];
-        while remaining.len() > CHUNK {
+        let chunk = self.engine.chunk();
+        while remaining.len() > chunk {
             stream.active()?;
             self.engine
-                .prefill_chunk(&remaining[..CHUNK])
+                .prefill_chunk(&remaining[..chunk])
                 .context(DeviceFault)?;
-            remaining = &remaining[CHUNK..];
+            remaining = &remaining[chunk..];
         }
         stream.active()?;
-        let mut id = self.engine.append(remaining, CHUNK).context(DeviceFault)?;
+        let mut id = self.engine.append(remaining, chunk).context(DeviceFault)?;
         let prefill = stream.started.elapsed().as_secs_f64();
         let mut output = Output::new();
         let mut generated = 0;

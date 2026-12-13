@@ -8,8 +8,38 @@ use cudarc::driver::{
 use std::collections::{BTreeMap, HashMap};
 
 pub const VOCABULARY: usize = 248320;
-pub const WINDOW: usize = 131072;
-pub const CHUNK: usize = 256;
+pub struct Configuration {
+    load: Settings,
+    capacity: usize,
+    chunk: usize,
+}
+
+impl Configuration {
+    pub fn parse(options: &[String]) -> Result<Self> {
+        let mut loader = Vec::new();
+        let mut capacity = 131072;
+        let mut chunk = 256;
+        for option in options {
+            if let Some(value) = option.strip_prefix("--context=") {
+                capacity = value.parse()?;
+            } else if let Some(value) = option.strip_prefix("--chunk=") {
+                chunk = value.parse()?;
+            } else {
+                loader.push(option.clone());
+            }
+        }
+        ensure!(
+            matches!(capacity, 131072 | 262144 | 524288 | 1048576),
+            "unsupported context length"
+        );
+        ensure!(matches!(chunk, 256 | 512 | 1024), "unsupported chunk size");
+        Ok(Self {
+            load: Settings::parse(&loader)?,
+            capacity,
+            chunk,
+        })
+    }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -92,25 +122,26 @@ fn workspace(device: &Device) -> Result<[usize; 3]> {
 }
 
 impl Engine {
-    pub fn new(settings: Settings, capacity: usize) -> Result<Self> {
-        ensure!(
-            capacity > 0 && capacity <= 1_048_576 && capacity.is_multiple_of(4),
-            "unsupported capacity"
-        );
-        let (device, weights) = loader::load(settings)?;
+    pub fn new(config: Configuration) -> Result<Self> {
+        let Configuration {
+            load,
+            capacity,
+            chunk,
+        } = config;
+        let (device, weights) = loader::load(load)?;
         let [row_size, history_size, entry_size] = workspace(&device)?;
         let stream = &device.stream;
-        let rows = stream.alloc_zeros(CHUNK * row_size)?;
+        let rows = stream.alloc_zeros(chunk * row_size)?;
         let history = stream.alloc_zeros(history_size)?;
         let cache = stream.alloc_zeros(capacity * 10 * entry_size)?;
         let tokens = stream.alloc_zeros(capacity)?;
         let logits = stream.alloc_zeros(VOCABULARY)?;
-        let predictions = stream.alloc_zeros(CHUNK)?;
-        let importance = stream.alloc_zeros(CHUNK * (capacity / 4))?;
+        let predictions = stream.alloc_zeros(chunk)?;
+        let importance = stream.alloc_zeros(chunk * (capacity / 4))?;
         stream.synchronize()?;
         let (free, total) = device.context.mem_get_info()?;
         eprintln!(
-            "capacity={capacity} history_bytes={history_size} cache_bytes={} used_bytes={}",
+            "capacity={capacity} chunk={chunk} history_bytes={history_size} cache_bytes={} used_bytes={}",
             cache.len(),
             total - free
         );
@@ -128,6 +159,14 @@ impl Engine {
             profile: None,
             count: 0,
         })
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.tokens.len()
+    }
+
+    pub fn chunk(&self) -> usize {
+        self.predictions.len()
     }
 
     pub fn reset(&mut self) -> Result<()> {
@@ -275,7 +314,7 @@ impl Engine {
     }
 
     pub fn prefill_chunk(&mut self, tokens: &[u32]) -> Result<()> {
-        ensure!(tokens.len() <= CHUNK, "chunk exceeds workspace");
+        ensure!(tokens.len() <= self.chunk(), "chunk exceeds workspace");
         self.upload(tokens)?;
         self.forward(tokens.len(), 0)
     }
@@ -294,14 +333,14 @@ impl Engine {
     }
 
     pub fn teacher(&mut self, tokens: &[u32]) -> Result<Vec<u32>> {
-        let max_rows = tokens.len().min(CHUNK);
+        let max_rows = tokens.len().min(self.chunk());
         if self.logits.len() < max_rows * VOCABULARY {
             self.logits = self.device.stream.alloc_zeros(max_rows * VOCABULARY)?;
         }
         let end = self.upload(tokens)?;
         let mut predictions = Vec::with_capacity(tokens.len());
         while self.count < end {
-            let rows = (end - self.count).min(CHUNK);
+            let rows = (end - self.count).min(self.chunk());
             self.forward(rows, rows)?;
             predictions.extend(self.predictions(rows)?);
         }
@@ -309,7 +348,7 @@ impl Engine {
     }
 
     pub fn append(&mut self, tokens: &[u32], chunk: usize) -> Result<u32> {
-        ensure!((1..=CHUNK).contains(&chunk), "invalid chunk size");
+        ensure!((1..=self.chunk()).contains(&chunk), "invalid chunk size");
         let end = self.upload(tokens)?;
         while self.count < end {
             let length = (end - self.count).min(chunk);
@@ -349,6 +388,32 @@ pub fn stop(token: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_and_prompt_chunks_stay_within_kernel_limits() {
+        let default = Configuration::parse(&[]).unwrap();
+        assert_eq!((default.capacity, default.chunk), (131072, 256));
+        for capacity in [131072, 262144, 524288, 1048576] {
+            for chunk in [256, 512, 1024] {
+                let options = [
+                    format!("--context={capacity}"),
+                    format!("--chunk={chunk}"),
+                    "--file".into(),
+                ];
+                let settings = Configuration::parse(&options).unwrap();
+                assert_eq!((settings.capacity, settings.chunk), (capacity, chunk));
+                assert!(settings.load.file);
+            }
+        }
+        for option in [
+            "--context=0",
+            "--context=1048577",
+            "--chunk=0",
+            "--chunk=2048",
+        ] {
+            assert!(Configuration::parse(&[option.to_owned()]).is_err());
+        }
+    }
 
     #[test]
     fn greedy_prefers_the_first_maximum_and_preserves_special_tokens() {

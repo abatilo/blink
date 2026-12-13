@@ -1,5 +1,4 @@
-use crate::engine::{self, CHUNK, Engine, WINDOW};
-use crate::plan::Settings;
+use crate::engine::{self, Configuration, Engine};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
@@ -17,7 +16,7 @@ struct Prompt {
 }
 
 pub fn score(options: &[String]) -> Result<()> {
-    let mut engine = Engine::new(Settings::parse(options)?, WINDOW)?;
+    let mut engine = Engine::new(Configuration::parse(options)?)?;
     for line in io::stdin().lock().lines() {
         let tokens: Vec<u32> = serde_json::from_str(&line?)?;
         engine.reset()?;
@@ -27,19 +26,19 @@ pub fn score(options: &[String]) -> Result<()> {
 }
 
 pub fn run(options: &[String]) -> Result<()> {
-    let mut engine = Engine::new(Settings::parse(options)?, WINDOW)?;
+    let mut engine = Engine::new(Configuration::parse(options)?)?;
     for line in io::stdin().lock().lines() {
         let prompt: Prompt = serde_json::from_str(&line?)?;
         ensure!(
             prompt.max_tokens > 0
-                && prompt.max_tokens <= WINDOW
-                && prompt.ids.len() <= WINDOW - prompt.max_tokens,
+                && prompt.max_tokens <= engine.capacity()
+                && prompt.ids.len() <= engine.capacity() - prompt.max_tokens,
             "invalid token budget"
         );
         engine.profile = prompt.profile.then(engine::Profile::default);
         let start = Instant::now();
         engine.reset()?;
-        let mut next = engine.append(&prompt.ids, prompt.chunk.unwrap_or(CHUNK))?;
+        let mut next = engine.append(&prompt.ids, prompt.chunk.unwrap_or(engine.chunk()))?;
         let prefill = start.elapsed().as_secs_f64();
         let prefill_ms = engine
             .profile

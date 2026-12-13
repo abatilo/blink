@@ -1,6 +1,5 @@
 use crate::chat::{DeviceFault, MODEL, Request, Session, Stream};
-use crate::engine::{Engine, WINDOW};
-use crate::plan::Settings;
+use crate::engine::{Configuration, Engine};
 use crate::tokenizer::Tokenizer;
 use anyhow::{Context, Result};
 use axum::{
@@ -60,7 +59,7 @@ async fn completions(State(app): State<Arc<App>>, body: Bytes) -> Response {
     };
     let prepared = tokio::task::spawn_blocking(move || -> Result<_> {
         let request: Request = serde_json::from_slice(&body).context("invalid chat request")?;
-        let request = request.prepare(&session.tokenizer, WINDOW)?;
+        let request = session.prepare(request)?;
         Ok((session, request))
     })
     .await;
@@ -109,7 +108,7 @@ fn routes(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
-async fn serve(settings: Settings) -> Result<()> {
+async fn serve(settings: Configuration) -> Result<()> {
     let start = Instant::now();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
     let app = Arc::new(App::default());
@@ -117,7 +116,7 @@ async fn serve(settings: Settings) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         let result = std::thread::scope(|scope| -> Result<Session> {
             let tokenizer = scope.spawn(Tokenizer::new);
-            let engine = Engine::new(settings, WINDOW)?;
+            let engine = Engine::new(settings)?;
             let tokenizer = tokenizer
                 .join()
                 .map_err(|_| anyhow::anyhow!("tokenizer initialization failed"))??;
@@ -139,7 +138,7 @@ async fn serve(settings: Settings) -> Result<()> {
 }
 
 pub fn run(options: &[String]) -> Result<()> {
-    let settings = Settings::parse(options)?;
+    let settings = Configuration::parse(options)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?

@@ -136,8 +136,7 @@ echo '{"model":"blink","messages":[{"role":"user","content":"What is 2 + 2?"}],"
 
 Set `stream` to `true`. Omit `temperature` or set it to zero. The
 default completion budget is 512 tokens. The server caps the prompt and
-completion together at 131,072 tokens. Validation of this full length is
-in progress. Set `stream_options.include_usage` to `true` to receive the
+completion together at 131,072 tokens by default. Set `stream_options.include_usage` to `true` to receive the
 token counts. Send the same `prompt_cache_key` only for turns from one
 session. Blink can reuse the last completed turn when the new prompt
 extends the exact token sequence. Omitting the key starts fresh.
@@ -154,6 +153,20 @@ Collect argument fragments by index. Only dispatch tools after the
 validate arguments in the caller. Append the assistant turn and one
 `tool` message per call with the matching `tool_call_id`. Blink does
 not execute tools.
+
+## Test longer prompts
+
+Pass `--context=131072`, `--context=262144`, `--context=524288` or
+`--context=1048576` to `serve`, `score` or `predict` to allocate the
+attention cache. Include the output budget in that length. The larger
+allocations are experimental. A successful allocation alone says
+nothing about retrieval accuracy.
+
+Use `--chunk=256` (the default), `--chunk=512` or `--chunk=1024` to
+set the maximum number of prompt positions processed between cancellation
+checks. Each group of four tokens enters the sparse index once complete.
+After 512 groups, the attention kernel uses the top 512 eligible groups
+and up to three tokens from the incomplete group.
 
 ## Build locally
 
