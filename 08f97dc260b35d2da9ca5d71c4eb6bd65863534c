@@ -1,0 +1,20 @@
+## Intent & Decisions
+Make the tool tests cover the complete error turn, several IDs and fragmented arguments. Preserve the unmodified OpenAI SDK.
+
+## Actions & Verification
+Verified formatting, Clippy, 27 Rust tests, Ruff and three Python stream tests. The c40a971 sandbox returned a valid call, reused 210 of 236 tokens on the success path, echoed the exact error code on failure, emitted two distinct parallel calls, accepted reordered replies and rejected all four malformed reply histories. The same trial saw 429 while busy, a logged cancellation, and no cache hit on the next request. The sandbox reached completed.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The test keeps the full error message in the client fixture. It supplies only a synthetic tool result and checks that the model answers with the error code alone.
+
+## Findings & Constraints
+The tool may complete multiple calls in one turn. A dispatch requires the completed stream and a validated set of arguments. A Unicode argument spans several chunks to exercise the byte boundary.
+
+## Relevant Files & Commits
+82d5512 rejects EOF before the final event. model/chat.jsonl contains the pinned prompt and tool definitions.
+
+## Open Questions
+Recheck the fixture on the final image.
