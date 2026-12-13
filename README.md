@@ -59,7 +59,8 @@ and flush the file before reading. This mode fails if the filesystem
 rejects direct I/O. It uses aligned blocks in the temporary file and
 excludes padding from the hashes and GPU copies. All three file modes
 need at least 34 GB of temporary space. The reported transfer time
-includes staging, any requested flush and the upload.
+includes staging, any requested flush and the upload. Direct disk I/O
+was the fastest file path in the [loader comparison](model/storage.md).
 
 The [streaming checks](validation/protocol.md) give measured timings and
 show how the server handled cancellation, reordered tool results and

@@ -58,6 +58,10 @@ for 64 MiB and 9.357 s for 128 MiB across three runs each. Both used
 
 ## Compare the storage paths
 
+The [later file comparison](storage.md) includes direct disk I/O. It
+uses the same transfer settings and identifies the fastest file control
+for the startup experiment.
+
 The last three runs used the selected settings once each. Append
 `--sync-file` to write and flush the temporary file before reading it.
 Append `--file` to skip the explicit flush. Transfer throughput uses
