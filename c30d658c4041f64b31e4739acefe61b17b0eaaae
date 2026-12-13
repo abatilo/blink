@@ -1,0 +1,20 @@
+## Intent & Decisions
+Make the long-context tests reproducible with fresh, synthetic inputs and the pinned OpenAI client.
+
+## Actions & Verification
+Validated 115 different retrieval prompts, including the 100 default cases. Encoded nine retrieval and eight project prompts through Rust. All 17 reserved exactly 16 output tokens including at 1,048,576. Ruff and the three stream tests passed. The 3039e68 pilot found the correct answer at 95 percent depth with 131,056 input tokens, zero cache reuse, HTTP 400 at one extra token and fresh isolated follow-up. Teardown reached completed.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The original fixed example used the same value as the short startup probe. The generated records now draw distinct values for each seed and depth. A separate project question checks two current records against obsolete choices.
+
+## Findings & Constraints
+The fixed tokenizer spends 22 tokens per unrelated record. Padding fills the gap to the window. Verify the returned prompt count before scoring the reply. Record only a hash of the text and timing data.
+
+## Relevant Files & Commits
+client/sandbox.py owns deadlines and teardown. client/probe.py assembles the complete response and reports usage.
+
+## Open Questions
+A passing pilot does not establish the full 100-case window.
