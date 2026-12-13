@@ -1,0 +1,20 @@
+## Intent & Decisions
+Document the cost of the attention change independently from cold startup. Preserve the chronological observations, distinct GPU placements and warm-up caveats.
+
+## Actions & Verification
+Generated all 11 request sequences with the documented encoder commands and compared every ID with the original benchmark inputs. Replayed the checker on both captured predictions. Both images passed /blink check on an RTX PRO 6000, matched all 10000 fixed predictions against the locked reference and matched each other across all sampled chunk sizes. Compacted file SHA-256 is 5f5d5f0ab4cf367cb39121d8ae92d68963b7af037dc7542afd1bfa8e4b283bba. Confirmed termination of both test sandboxes.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The synthetic benchmark overstated the benefit for overall prompt processing. On the full model at 8192 tokens and chunk 256 the attention score stage fell from 438.657 to 134.221 ms while the unprofiled prompt fell from 2.313 to 2.025 seconds.
+
+## Findings & Constraints
+The compact generator replaces the middle record with the query target. The seed and padding reproduce the original generated distractors and lengths. The final repeated runs use the same prompt in a new sequence with the weights still resident.
+
+## Relevant Files & Commits
+4f48f05 is the baseline. f30caef adds query caching and grouping. The model and validation inputs are the same on both builds.
+
+## Open Questions
+Measure exact-limit retrieval and the full client clock separately.
