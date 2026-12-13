@@ -1,0 +1,20 @@
+## Intent & Decisions
+Check the terminator on the private relay before accepting a completed response.
+
+## Actions & Verification
+Reproduced a stream ending after usage without [DONE] with the locked OpenAI client and a local relay fixture. The same fixture now fails while complete text, 400 and 429 responses pass. All three stream tests passed including every split of the escaped Unicode example. Ruff passed.
+
+## Errors & Mistakes
+The first relay trusted the SDK to reject premature EOF. A complete choice and usage event could look like success.
+
+## Attempts & Outcomes
+Tested a fake relay with the same HTTPX transport and the unmodified OpenAI stream parser.
+
+## Findings & Constraints
+Normalize carriage returns only for the event stream. Preserve non-200 content for the SDK and keep cancellation on early client close.
+
+## Relevant Files & Commits
+7f403c4 added the private relay client. src/relay.rs forwards one output line at a time.
+
+## Open Questions
+Confirm live error and success turns with the next image.
