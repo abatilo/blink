@@ -1,0 +1,20 @@
+## Intent & Decisions
+Shorten the longest decoding kernel without changing a single addition in the mixer. Reuse the same partition merge for the shared gate and mixer.
+
+## Actions & Verification
+Measured seeded BF16 products on an RTX PRO 6000 with 64 independent weight sets. All products matched the original kernel for 1, 185, 256 and 1024 inputs. For 1 and 256 inputs the fixed stride used 43.36 and 44.69 microseconds per launch. The original took about 115 and 112. Built SM120a and checked formatting, Clippy and 27 Rust tests.
+
+## Errors & Mistakes
+An early disposable microbenchmark used a lane predicate for a partial tile. The test stalled. I stopped that guest and verified termination. Tensor instructions must run on a complete warp. A second prototype reserved 64 KiB by instantiating two buffers twice. Allocate storage once at the call site.
+
+## Attempts & Outcomes
+Loading with a runtime stride used 77 microseconds for one token. Using a fixed stride let the compiler unroll the loads. Overlapping copies with arithmetic reached 38 microseconds for one input but took more code, 32 KiB of shared memory and longer on the large prompts. The chosen kernel needs 8 KiB.
+
+## Findings & Constraints
+One block owns 16 output rows and four warps of eight input positions. The stride of 128 matches the launch size. Inactive warps help fill the tile and synchronize. Only the last unexpanded stage has an early return.
+
+## Relevant Files & Commits
+9c985d8 establishes the reduction order. The 6465408 control passed hardware tests and matched the reference at all 10000 forced positions. Its profile attributed 54 percent of decode time to mix_down.
+
+## Open Questions
+Confirm full-model timings and parity in the published image.
