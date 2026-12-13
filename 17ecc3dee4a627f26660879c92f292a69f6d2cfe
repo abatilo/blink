@@ -1,0 +1,20 @@
+## Intent & Decisions
+Verify packed FP4 and FP8 conversion on the target GPU before admitting weights. Keep image publication exclusive to CI on main.
+
+## Actions & Verification
+Local formatting, Clippy, actionlint, ShellCheck, Hadolint, version command and SM120 cubin compilation passed. The test harness has no Rust tests yet. Live device validation follows the image build.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The static bootstrap cannot load the injected driver. Use the distroless C++ runtime with a pinned Linux amd64 digest.
+
+## Findings & Constraints
+The CUDA compiler and headers stay in the build job. Standby supports remote process execution without a shell.
+
+## Relevant Files & Commits
+032e485 established the initial CI flow. See cuda/build.sh for the verified CUDA 12.9 components.
+
+## Open Questions
+Check driver injection, available memory and the typed SDK process stream in the sandbox.
