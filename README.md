@@ -70,6 +70,31 @@ from sandbox import API, Sandbox, terminate
 terminate(Sandbox.from_id(sys.argv[1], base_url=API).result())' "$SANDBOX_ID"
 ```
 
+## Check a context window
+
+Run a single retrieval case at 95% of the default context window.
+
+```sh
+uv run --locked --project client client/retrieval.py "$DIGEST" --seed 0 --depth 95
+```
+
+The test puts one named build among other records. It checks that an extra
+token exceeds the limit. It then allows 16 tokens for the answer and fills
+the rest of the window with the request. It rejects a prefix cache hit.
+It prints one JSON record per trial, including the prompt hash and the
+time to the first visible text after submitting the request.
+
+Use `--project` in place of `--depth` to check a two-file lookup. The
+model must read a service name from the active configuration and find
+its build ID in another file. Both files have obsolete alternatives.
+
+Omit both flags to try 5%, 25%, 50%, 75% and 95% in one sandbox. Use
+`--seed` values 0 through 19 for 100 different prompts at each window.
+The default window is 131,072 tokens. Set `--window` to 262144, 524288
+or 1048576 for a longer experiment. Use `--timeout` to set a deadline
+in seconds for the whole sandbox, including startup. The default is
+1,200 seconds. The larger windows can require separate trials per depth.
+
 ## Check the GPU
 
 Run this command on a Linux host with a compatible NVIDIA driver and
