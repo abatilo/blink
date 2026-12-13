@@ -1,0 +1,20 @@
+## Intent & Decisions
+Reduce the cost of the three MXFP8 projection kernels while preserving chunk consistency. Use the checkpoint exponent and exact BF16 representations of the E4M3 numbers.
+
+## Actions & Verification
+Compiled the SM120a kernels and ran formatting, Clippy with warnings denied and all 20 Rust tests. The previous 7f403c4 build completed the OpenAI text trial, tool trial with 210 cached tokens, four rejection cases, concurrent rejection, stream cancellation and a fresh prompt after cancellation. Its sandbox terminated.
+
+## Errors & Mistakes
+An initial check helper signature missed the loader call site. Restored the public entry point and grouped packed and decoded test values to fix the compile and lint failures.
+
+## Attempts & Outcomes
+At 8,192 tokens the a97c8d2 kernels recurrent_project, project_output and attention_project occupied 61 percent of 7.509 seconds of measured GPU prompt time.
+
+## Findings & Constraints
+A warp computes 16 output channels and 8 independent tokens. Short tiles reuse the last valid input but store only live outputs. The same CPU test checks all 128 elements, including unequal scales, for both matrix formats. Floating point accumulation order changes and needs a new comparison.
+
+## Relevant Files & Commits
+a97c8d2 provides the pre-change profile and d3fb57b provides the independent reference. model/layout.py fixes projection shapes and alignment.
+
+## Open Questions
+Measure both prompt speed and decoding overhead on the published artifact. Recheck full token agreement.
