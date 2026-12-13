@@ -1,0 +1,20 @@
+## Intent & Decisions
+Publish evidence for implementation fidelity without attributing task quality to a numerical comparison.
+
+## Actions & Verification
+On 6465408 the diagnostic passed and the 10000 predictions matched the locked evaluator. Two pairs of independent reference passes gave identical output files. Verified every checksum in the table and reran the comparison locally. The selector also matched all 27648 sampled group IDs in the synthetic tests through 1048576 positions, including near ties.
+
+## Errors & Mistakes
+Initially the unchanged seven-digit answer masked a difference in first-token scores on the 8192-token prompt. A paired replay with only the dot-product order changed reproduced the earlier scores exactly.
+
+## Attempts & Outcomes
+Checked the input tensors for 61410 sparse selections in all ten attention layers using separate ordered FP32 operations. Every score and stable selection matched. A general matrix multiply had three different selections at the cutoff.
+
+## Findings & Constraints
+The published comparison covers the whole model up to the dense attention boundary. The sparse trace covers only the selection operation and uses intermediate inputs from the actual run.
+
+## Relevant Files & Commits
+6465408 passes the corrected format probe. 0a8f18a is the source of the independent expert and stress tests. 98211e8 sets the sparse accumulation order.
+
+## Open Questions
+Qualify task accuracy independently against the upstream FP8 model.
