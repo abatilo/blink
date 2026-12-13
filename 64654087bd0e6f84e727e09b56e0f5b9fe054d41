@@ -1,0 +1,20 @@
+## Intent & Decisions
+Restore the full device self-test without changing the expected results or any inference kernel.
+
+## Actions & Verification
+Reproduced the check command failure on the published 9c985d8 image on an RTX PRO 6000. Ran formatting, Clippy and 27 Rust tests. Confirm the fix on the published image.
+
+## Errors & Mistakes
+I added 32 outputs to check_formats in 8e91dde without bounding the previous final slice. That compared 40 outputs to eight values and returned 'phrase gate rounding mismatch'.
+
+## Attempts & Outcomes
+The normalization test precedes the phrase check and passed. The first test guest stopped before scoring. A separate diagnostic reports the failure explicitly when measuring prediction agreement on the affected image.
+
+## Findings & Constraints
+The device writes one eight-element result at offset 112 and 32 lane results at offset 120. Keep explicit limits for both.
+
+## Relevant Files & Commits
+8e91dde added the new check. cuda/blink.cu writes the shared diagnostic buffer.
+
+## Open Questions
+Run the exact check command after CI publishes the corrected executable.
