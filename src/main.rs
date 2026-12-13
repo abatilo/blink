@@ -5,6 +5,7 @@ mod gpu;
 mod loader;
 mod plan;
 mod predict;
+mod tokenizer;
 
 use anyhow::{Result, bail};
 use std::{env, thread};
@@ -23,6 +24,7 @@ fn main() -> Result<()> {
         }
         _ if !options.is_empty() => bail!("unexpected arguments"),
         "--version" => println!(concat!("blink ", env!("CARGO_PKG_VERSION"))),
+        "encode" => tokenizer::encode_input()?,
         "index" => checkpoint::index()?,
         "check" => gpu::Device::open()?.check()?,
         "standby" => loop {

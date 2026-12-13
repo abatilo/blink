@@ -1,3 +1,5 @@
 **
 !target/release/blink
 !target/release/blink.cubin
+!model/LICENSE
+!model/NOTICE

@@ -1,0 +1,9 @@
+Qwen4 tokenizer
+
+The vocabulary and chat template are adapted from Qwen4, distributed with
+local-inference-lab/Qwen4-35B-A3B-NVFP4 at 79ff2f57e1debb9133b79db88fccacb63019268c.
+https://huggingface.co/local-inference-lab/Qwen4-35B-A3B-NVFP4
+
+The vocabulary is stored in rank order with length-prefixed byte strings.
+The text-only chat template is implemented in Rust and fixes reasoning
+effort to off. The checkpoint's Apache License 2.0 accompanies these files.

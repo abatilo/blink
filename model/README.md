@@ -28,3 +28,19 @@ The generator checks header digests, duplicate names, bounds, shapes, types and 
 Run `/blink load` inside the image for the direct path. Run `/blink load --file` to stage the same bytes in a temporary file before copying them to the GPU. The file path needs at least 34 GB of writable temporary space. Both commands copy the complete payload back from GPU memory for a second hash check after reporting load time.
 
 Use `--workers=32`, `--range-mib=64` and `--slot-mib=8` to reproduce the initial configuration. The direct path uses 256 MiB of pinned host buffers. Smaller buffers can transfer a partial block before its hash is available. A failed check discards the attempt before the model becomes usable.
+
+## Check the tokenizer
+
+Put `tiktoken.model` and `tokenizer_config.json` from the pinned revision in the same directory. Run the following command from the repository root.
+
+```sh
+python3 model/vocabulary.py /path/to/tokenizer | cmp - model/vocabulary.bin
+```
+
+The generator verifies both source hashes and stores each token as one length byte followed by its bytes in vocabulary order. The image carries the resulting 248,320 entries and the [upstream license](LICENSE).
+
+The reference IDs in `chat.jsonl` came from the checkpoint's `Qwen4ChatEncoder.render_tokens` with `reasoning_effort="off"` and `add_generation_prompt=True`. The `encode` command accepts a JSON object with messages and optional tools per line. It emits token IDs and the rendered prompt. Run it on the fixtures without a GPU.
+
+```sh
+cargo run --locked -- encode < model/chat.jsonl
+```
