@@ -1,0 +1,32 @@
+## Intent & Decisions
+Start Blink directly on main with a public Linux amd64 image on GHCR.
+Keep the first executable limited to a version check. Inference is future work.
+
+## Actions & Verification
+Created the public repository and cloned the empty main branch.
+Checked formatting, Clippy, actionlint, ShellCheck and Hadolint.
+Two independent builds produced the same 372,648-byte executable.
+The one-layer image returned the version as an unprivileged user with
+a read-only filesystem and no network. Invalid arguments returned 2.
+
+## Errors & Mistakes
+An early builder listing used a field unsupported by the installed
+Buildx version. Listing the builder names worked.
+
+## Attempts & Outcomes
+A Docker Hub builder lookup failed authentication. Compiling with the
+pinned Rust toolchain avoids pulling a builder image. The size profile
+s produced 372,648 bytes, compared with 372,808 for z, 378,504 for
+level 2 and 379,464 for level 3 on the same Linux musl target.
+
+## Findings & Constraints
+The image contains only the binary. Verify dynamic driver compatibility
+and TLS trust roots before introducing CUDA and network loading. Measure
+the release profile again with a real inference workload.
+
+## Relevant Files & Commits
+This is the root commit. The release workflow defines the image tags.
+The Docker build context includes only the cross-compiled executable.
+
+## Open Questions
+The size and startup cost of the eventual GPU runtime remain unmeasured.
