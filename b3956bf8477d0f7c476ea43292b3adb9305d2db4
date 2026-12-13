@@ -1,0 +1,20 @@
+## Intent & Decisions
+Pin the original public Safetensors files. Limit serving to the language model and head, with hashes for blocks of up to 16 MiB inside each selected span.
+
+## Actions & Verification
+The preceding image passed the GPU format check and the sandbox stopped. Compared all nine header hashes and offsets with the public revision. Verified offset reads through the resolved HTTPS URL. Formatting, Clippy and three tests passed.
+
+## Errors & Mistakes
+The digest type in sha2 0.11 does not implement LowerHex. Use the hex crate for output.
+
+## Attempts & Outcomes
+HEAD followed by a GET of bytes 0-15 returned 206 with the requested range.
+
+## Findings & Constraints
+Indexing uses one complete shard of memory. It is an offline release step. Signed links never appear in logs and are resolved once per shard.
+
+## Relevant Files & Commits
+d1a3964 adds the remote shell needed to run this command inside a private sandbox.
+
+## Open Questions
+The full checksums and real transfer times need verification in the published image.
