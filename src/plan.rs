@@ -4,12 +4,19 @@ use anyhow::{Result, ensure};
 const HASHES: &[u8; 2002 * 32] = include_bytes!("../model/sha256.bin");
 const OFFSETS: &[u8; 124352 * 8] = include_bytes!("../model/offsets.bin");
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Storage {
+    Direct,
+    File,
+    SyncedFile,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Settings {
     pub workers: usize,
     pub range: usize,
     pub slot: usize,
-    pub file: bool,
+    pub storage: Storage,
 }
 
 impl Settings {
@@ -18,11 +25,19 @@ impl Settings {
             workers: 32,
             range: 64 * MIB,
             slot: 8 * MIB,
-            file: false,
+            storage: Storage::Direct,
         };
         for option in arguments {
-            if option == "--file" {
-                options.file = true;
+            if matches!(option.as_str(), "--file" | "--sync-file") {
+                ensure!(
+                    options.storage == Storage::Direct,
+                    "choose a single file mode"
+                );
+                options.storage = if option == "--file" {
+                    Storage::File
+                } else {
+                    Storage::SyncedFile
+                };
             } else if let Some(value) = option.strip_prefix("--workers=") {
                 options.workers = value.parse()?;
             } else if let Some(value) = option.strip_prefix("--range-mib=") {
@@ -138,6 +153,21 @@ mod tests {
     fn every_tensor_has_a_distinct_address() {
         let pointers = addresses(256).unwrap();
         assert_eq!(pointers.into_iter().collect::<HashSet<_>>().len(), 124352);
+    }
+
+    #[test]
+    fn file_modes_are_mutually_exclusive() {
+        assert_eq!(Settings::parse(&[]).unwrap().storage, Storage::Direct);
+        assert_eq!(
+            Settings::parse(&["--file".into()]).unwrap().storage,
+            Storage::File
+        );
+        assert_eq!(
+            Settings::parse(&["--sync-file".into()]).unwrap().storage,
+            Storage::SyncedFile
+        );
+        assert!(Settings::parse(&["--file".into(), "--sync-file".into()]).is_err());
+        assert!(Settings::parse(&["--sync-file".into(), "--file".into()]).is_err());
     }
 
     #[test]

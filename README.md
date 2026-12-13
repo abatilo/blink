@@ -43,7 +43,10 @@ a synthetic file and checks the answer and prefix reuse. Each command
 prints the sandbox ID and terminal status on standard error. A successful
 trial prints timings and token counts as JSON on standard output. The
 follow-up timer starts when the client submits the tool result. Add
-`--file` to run the same request through temporary files.
+`--file` to stage the weights in an unlinked temporary file. Use
+`--sync-file` to wait for the filesystem to flush the file before reading it.
+Both file modes need at least 34 GB of temporary space. The reported
+transfer time includes staging, any requested flush and the upload.
 
 The client sends only the request body through authenticated process
 execution. The OpenAI SDK uses an in-process HTTP transport. It connects

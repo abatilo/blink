@@ -403,7 +403,7 @@ mod tests {
                 ];
                 let settings = Configuration::parse(&options).unwrap();
                 assert_eq!((settings.capacity, settings.chunk), (capacity, chunk));
-                assert!(settings.load.file);
+                assert_eq!(settings.load.storage, crate::plan::Storage::File);
             }
         }
         for option in [

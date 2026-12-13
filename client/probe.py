@@ -156,9 +156,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("digest")
     parser.add_argument("workload", choices=["text", "tool"])
-    parser.add_argument("--file", action="store_true")
+    storage = parser.add_mutually_exclusive_group()
+    storage.add_argument("--file", action="store_true")
+    storage.add_argument("--sync-file", action="store_true")
     arguments = parser.parse_args()
     options = ["--file"] if arguments.file else []
+    if arguments.sync_file:
+        options.append("--sync-file")
     with launch(arguments.digest, options) as (sandbox, start):
         running = time.monotonic() - start
         with connect(sandbox, start + 180) as client:

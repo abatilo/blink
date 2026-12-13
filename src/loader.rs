@@ -1,7 +1,7 @@
 use crate::checkpoint::{BLOCK, Checkpoint, MIB, TEXT_BYTES};
 use crate::download::Remote;
 use crate::gpu::Device;
-use crate::plan::{self, Part, Settings};
+use crate::plan::{self, Part, Settings, Storage};
 use anyhow::{Context, Result, ensure};
 use cudarc::driver::{
     CudaEvent, CudaSlice, DevicePtr, LaunchConfig, PinnedHostSlice, PushKernelArg, sys,
@@ -177,11 +177,16 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
         settings.workers,
         parts.len(),
         settings.workers * settings.slot / MIB,
-        settings.file
+        settings.storage != Storage::Direct
     );
-    let file = if settings.file {
+    let file = if settings.storage != Storage::Direct {
         let file = pool.install(|| spool(&parts, &sources, settings.slot))?;
         eprintln!("downloaded_to_file={:.3}", transfer.elapsed().as_secs_f64());
+        if settings.storage == Storage::SyncedFile {
+            let sync = Instant::now();
+            file.sync_all().context("sync scratch file")?;
+            eprintln!("sync_file={:.3}", sync.elapsed().as_secs_f64());
+        }
         Some(file)
     } else {
         None
