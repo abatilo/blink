@@ -1,0 +1,20 @@
+## Intent & Decisions
+Use ordered BF16 Tensor Core products for the language model head, matching the dense reference and reducing work when scoring a batch.
+
+## Actions & Verification
+Verified SM120a compilation, formatting, Clippy and 27 Rust tests. The original warp dot product on 7ecf8cf produced 94,751 differing BF16 scores out of 248,320,000 for the first thousand embeddings, and 81,556 for a seeded random input. Both had zero differences in top-five IDs. Test the same inputs after CI.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The original single-token layout computed one score per warp and took 345 ms for 1,000 inputs in the component test. Projection holds the starting row so the head can reuse the existing matrix accumulator.
+
+## Findings & Constraints
+The expansion consumes the original MXFP8 rows directly to avoid expanding another 508 million weights at startup. The kernel only stores logits for requested positions. The last input tile repeats a valid row for unused lanes.
+
+## Relevant Files & Commits
+9c985d8 establishes the dense accumulation contract. validation/reference.py defines the independent head.
+
+## Open Questions
+Measure full prediction agreement and confirm that the single-output path remains efficient.
