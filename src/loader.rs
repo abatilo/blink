@@ -3,7 +3,9 @@ use crate::download::Remote;
 use crate::gpu::Device;
 use crate::plan::{self, Part, Settings};
 use anyhow::{Context, Result, ensure};
-use cudarc::driver::{CudaSlice, DevicePtr, LaunchConfig, PinnedHostSlice, PushKernelArg};
+use cudarc::driver::{
+    CudaEvent, CudaSlice, DevicePtr, LaunchConfig, PinnedHostSlice, PushKernelArg, sys,
+};
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 use std::fs::{File, remove_file};
@@ -106,6 +108,7 @@ impl Upload<'_> {
         &self,
         part: &Part,
         buffer: &mut PinnedHostSlice<u8>,
+        uploaded: &CudaEvent,
         reader: &mut dyn Read,
     ) -> Result<()> {
         let mut hasher = Sha256::new();
@@ -133,9 +136,13 @@ impl Upload<'_> {
                 self.device
                     .stream
                     .memcpy_htod(&chunk[..], &mut destination)?;
+                // cudarc only records the pinned buffer event in multi-stream mode.
+                if let Err(error) = uploaded.record(&self.device.stream) {
+                    self.device.stream.synchronize()?;
+                    return Err(error.into());
+                }
             }
-            // cudarc only records the pinned buffer event in multi-stream mode.
-            self.device.stream.synchronize()?;
+            uploaded.synchronize()?;
         }
         Ok(())
     }
@@ -180,6 +187,9 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
     };
     let next = AtomicUsize::new(0);
     let results = pool.broadcast(|_| -> Result<()> {
+        let uploaded = device
+            .context
+            .new_event(Some(sys::CUevent_flags::CU_EVENT_BLOCKING_SYNC))?;
         let mut slot = unsafe {
             device
                 .context
@@ -191,6 +201,7 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
                 upload.copy(
                     part,
                     &mut slot,
+                    &uploaded,
                     &mut FileReader {
                         file,
                         offset: part.destination as u64,
@@ -198,7 +209,7 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
                 )
             } else {
                 sources[part.shard].stream(part.source, part.bytes, |reader| {
-                    upload.copy(part, &mut slot, reader)
+                    upload.copy(part, &mut slot, &uploaded, reader)
                 })
             };
             if let Err(error) = result {
