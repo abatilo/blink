@@ -114,6 +114,9 @@ including `used_bytes`, which samples device memory usage at that stage.
 
 ## Check a context window
 
+The [window results](validation/windows.md) show exact retrieval,
+request latency, GPU memory and the earlier delivery failure.
+
 Run a single retrieval case at 95% of the default context window.
 
 ```sh

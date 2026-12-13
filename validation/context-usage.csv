@@ -1,0 +1,4 @@
+guest,capacity,trials,duration_s,ready_s,host_peak_bytes,sampled_gpu_mib,cache_bytes,used_bytes,cpu_s,driver,processor,gpu,total_gpu_mib,samples,peak_sample_mib,max_utilization_pct,fresh_checks,rejected_overflow,closed
+1,131072,30,994.410601,13.858847,791552000,38897,3019898880,40785608704,932.195524,615.71.09,INTEL(R) XEON(R) PLATINUM 8562Y+,NVIDIA RTX PRO 6000 Blackwell Server Edition,97887,0,,,6,6,True
+2,131072,35,1053.989882,13.337169,764805120,38897,3019898880,40785608704,964.947464,615.71.09,INTEL(R) XEON(R) PLATINUM 8562Y+,NVIDIA RTX PRO 6000 Blackwell Server Edition,97887,360,38897,100,7,7,True
+3,131072,35,1056.802695,11.341612,945913856,38897,3019898880,40785608704,978.66675,615.71.09,INTEL(R) XEON(R) PLATINUM 8562Y+,NVIDIA RTX PRO 6000 Blackwell Server Edition,97887,0,,,7,7,True
