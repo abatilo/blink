@@ -1,0 +1,20 @@
+## Intent & Decisions
+Transfer the selected checkpoint into one allocation and translate each tensor offset once. Provide a file control and a full readback diagnostic.
+
+## Actions & Verification
+Ran b3956bf against the pinned revision. All nine files matched published SHA-256 values in 42.231 seconds including indexing. Verified sandbox termination. Regenerated both manifest files and compared them byte for byte. Six Rust tests, Clippy, formatting and SM120 compilation passed.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Verified 124352 unique offsets, all aligned to at least four bytes. A stricter 16-byte requirement would need repacking.
+
+## Findings & Constraints
+Pinned allocations are cacheable so CPU hashing can read them. DMA events protect reuse. A 16 MiB digest boundary is independent of the HTTP range and upload sizes. A failed block prevents readiness even if its initial bytes have already been copied.
+
+## Relevant Files & Commits
+b3956bf contains the indexer and pinned source hashes. model/README.md documents manifest regeneration.
+
+## Open Questions
+Test both data paths in the same published container, including the scratch capacity of the guest.
