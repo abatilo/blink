@@ -46,8 +46,8 @@ The text trial checks a seven-digit answer to a 128-token prompt. The tool
 trial validates the function name, file path and terminal event. It returns
 a synthetic file and checks the answer and prefix reuse. The `tool-error`
 trial returns a read error and checks the exact error code in the answer.
-The client rejects a stream that ends before the `[DONE]` event, even if
-it already received the usage report.
+The client requires the `[DONE]` event and a successful relay exit, even
+if it already received the usage report.
 
 Each command prints the sandbox ID and terminal status on standard
 error. A successful trial prints timings and token counts as JSON on
@@ -178,6 +178,9 @@ Add `"profile": true` to one prediction to record elapsed milliseconds
 per CUDA kernel. Blink reports totals for the prompt and for subsequent
 decode steps separately on standard error. Run again without profiling
 to measure latency because CUDA timing events add overhead.
+
+The [execution guide](validation/execution.md) traces a request through
+the kernels and lists the device memory each stage needs.
 
 The reference for layer order, normalization and cache behavior is the
 [Transformers implementation](https://github.com/huggingface/transformers/blob/2f1c5dc47ad0f1e3f3456cd6925f070258a54f0b/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py).
