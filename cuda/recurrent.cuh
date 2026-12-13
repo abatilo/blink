@@ -1,6 +1,16 @@
 #pragma once
 #include "matrix.cuh"
 
+__device__ float recurrent_squared_norm(const BF *vector) {
+    float sum = 0;
+    #pragma unroll
+    for (int index = threadIdx.x % 32; index < 128; index += 32) {
+        float value = float(vector[index]);
+        sum += value * value;
+    }
+    return sum_warp(sum);
+}
+
 extern "C" __global__ void recurrent_filter(Run run) {
     int token = blockIdx.y;
     Row &row = run.rows[token];
@@ -18,7 +28,7 @@ extern "C" __global__ void recurrent_filter(Run run) {
         __shared__ BF vector[128];
         vector[threadIdx.x] = value;
         __syncthreads();
-        value *= rsqrtf(squared_norm<128>(vector) + 1e-6f);
+        value *= rsqrtf(recurrent_squared_norm(vector) + 1e-6f);
         if (index < 2048) {
             value *= rsqrtf(128.0f);
         }

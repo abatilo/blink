@@ -137,7 +137,7 @@ impl Device {
     pub fn check(&self) -> Result<()> {
         self.check_matrix()?;
         let kernel = self.module.load_function("check_formats")?;
-        let mut output = self.stream.alloc_zeros::<f32>(120)?;
+        let mut output = self.stream.alloc_zeros::<f32>(152)?;
         let config = LaunchConfig {
             grid_dim: (1, 1, 1),
             block_dim: (32, 1, 1),
@@ -151,6 +151,10 @@ impl Device {
         };
         let values = self.stream.clone_dtoh(&output)?;
         self.stream.synchronize()?;
+        ensure!(
+            values[120..].iter().all(|&sum| sum == 16_777_218.0),
+            "recurrent normalization order mismatch"
+        );
         for index in 0..16 {
             ensure!(
                 values[index] == e2m1(index as u8) * 0.5,
@@ -191,7 +195,7 @@ impl Device {
         }
         let (free, total) = self.context.mem_get_info()?;
         println!(
-            "{} sm_120 free_bytes={free} total_bytes={total} nvfp4=ok mxfp8=ok recurrent_gate=ok activations=ok matrix=ok",
+            "{} sm_120 free_bytes={free} total_bytes={total} nvfp4=ok mxfp8=ok recurrent_gate=ok recurrent_norm=ok activations=ok matrix=ok",
             self.context.name()?
         );
         Ok(())

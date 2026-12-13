@@ -19,6 +19,15 @@ __device__ float decode_scale(Byte exponent) {
 
 extern "C" __global__ void check_formats(float *output) {
     int code = threadIdx.x;
+    __shared__ BF vector[128];
+    for (int column = code; column < 128; column += 32) {
+        vector[column] = float(column == 1 || column == 3);
+    }
+    if (code == 0) {
+        vector[0] = 4096.0f;
+    }
+    __syncwarp();
+    output[120 + code] = recurrent_squared_norm(vector);
     __shared__ Byte scales[4];
     const float inputs[16] = {0, 0.25f, 0.5f, 0.75f, 1, 1.25f, 1.5f, 1.75f, 2, 2.5f, 3, 3.5f, 4, 5, 6, -6};
     float factor = 0;
