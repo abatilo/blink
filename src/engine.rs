@@ -319,7 +319,11 @@ impl Engine {
                     self.launch("index_scores", run, groups.div_ceil(64), 256)?;
                     self.launch("select_groups", run, 1, 256)?;
                 }
-                self.launch("attention_scores", run, 16, 256)?;
+                if count <= 8 {
+                    self.launch("attention_scores", run, 16, 256)?;
+                } else {
+                    self.launch("attention_prompt", run, 4, 256)?;
+                }
                 self.launch("attention_values", run, 2, 512)?;
             } else {
                 self.launch("project_input", run, 193, 128)?;

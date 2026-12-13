@@ -192,28 +192,7 @@ __device__ int attention_length(int tokens) {
 constexpr int attention_padding = 8;
 static_assert((2051 + attention_padding + 15) / 16 * 16 <= 2064);
 
-extern "C" __global__ void attention_scores(Run run) {
-    int head = blockIdx.x;
-    Row &row = run.rows[blockIdx.y];
-    int tokens = run.start + blockIdx.y + 1;
-    int length = attention_length(tokens);
-    int base = (head / 8) * 256;
-    const BF *query = row.query + head * 512;
-    __shared__ float scores[2052];
-    float maximum = -CUDART_INF_F;
-    for (int index = threadIdx.x; index < length; index += 256) {
-        int position = token_position(row, tokens, index);
-        const Cache &entry = run.at(position);
-        float product = 0;
-        #pragma unroll 32
-        for (int column = 0; column < 256; ++column) {
-            float key = float(entry.key[base + column][position % 32]);
-            product += key * float(query[column]);
-        }
-        float score = product * 0.0625f;
-        scores[index] = score;
-        maximum = fmaxf(score, maximum);
-    }
+__device__ void attention_probabilities(Row &row, int head, int length, float *scores, float maximum) {
     using Reduce = cub::BlockReduce<float, 256>;
     __shared__ typename Reduce::TempStorage storage;
     __shared__ float peak;
@@ -243,6 +222,53 @@ extern "C" __global__ void attention_scores(Run run) {
         int index = slot - attention_padding;
         row.probabilities[head][slot] = index >= 0 && index < length ? scores[index] / total : 0.0f;
     }
+}
+
+template<int Heads>
+__device__ void score_heads(Run run) {
+    int first = blockIdx.x * Heads;
+    Row &row = run.rows[blockIdx.y];
+    int tokens = run.start + blockIdx.y + 1;
+    int length = attention_length(tokens);
+    int base = (first / 8) * 256;
+    __shared__ float products[Heads][2052];
+    float maxima[Heads];
+    __shared__ float queries[Heads][256];
+    for (int group = 0; group < Heads; ++group) {
+        maxima[group] = -CUDART_INF_F;
+        queries[group][threadIdx.x] = float(row.query[(first + group) * 512 + threadIdx.x]);
+    }
+    __syncthreads();
+    for (int index = threadIdx.x; index < length; index += 256) {
+        int position = token_position(row, tokens, index);
+        const Cache &entry = run.at(position);
+        float dots[Heads] = {};
+        #pragma unroll 8
+        for (int column = 0; column < 256; ++column) {
+            float key = float(entry.key[base + column][position % 32]);
+            #pragma unroll
+            for (int group = 0; group < Heads; ++group) {
+                dots[group] += key * queries[group][column];
+            }
+        }
+        for (int group = 0; group < Heads; ++group) {
+            float score = dots[group] * 0.0625f;
+            products[group][index] = score;
+            maxima[group] = fmaxf(score, maxima[group]);
+        }
+    }
+    for (int group = 0; group < Heads; ++group) {
+        attention_probabilities(row, first + group, length, products[group], maxima[group]);
+        __syncthreads();
+    }
+}
+
+extern "C" __global__ void attention_scores(Run run) {
+    score_heads<1>(run);
+}
+
+extern "C" __global__ void attention_prompt(Run run) {
+    score_heads<4>(run);
 }
 
 __device__ uint2 value_pairs(Run run, const Row &row, int tokens, int index, int channel) {
