@@ -1,0 +1,20 @@
+## Intent & Decisions
+Reduce arithmetic differences from the reference attention. Keep the same sparse groups and partial groups. Use position-contiguous blocks to read 32 adjacent tokens per channel.
+
+## Actions & Verification
+The SM120a compiler, formatter and Clippy passed. On a separate RTX PRO 6000, sequential FP32 sums and a 32-lane softmax matched sampled reference operations at 128, 256 and 1,000 positions. That diagnostic sandbox terminated.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Warp-reduced dot products differed on 11,622 of 16,384 synthetic scores at length 1,000. Channel order matched all 16,384. A large BF16 matrix used as a proxy for the value product still had 24 differences across 256,000 values at that length.
+
+## Findings & Constraints
+Keep storage at 2,304 bytes per position per attention block by transposing keys and values inside 32-position groups. A pair never crosses a four-token selection boundary. Mask the second value of an odd tail and zero all trailing probabilities. Use separate per-row scratch space for the probabilities.
+
+## Relevant Files & Commits
+2c73258 uses the same matrix operation for the shared experts. See validation/reference.py for the dense comparison. The selector still chooses complete groups plus the unfinished group.
+
+## Open Questions
+Measure layer outputs, prompt and decode times, and the 2,048 through 2,052 transition. Changes to the layout require fresh inference state.
