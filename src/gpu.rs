@@ -152,7 +152,7 @@ impl Device {
         let values = self.stream.clone_dtoh(&output)?;
         self.stream.synchronize()?;
         ensure!(
-            values[120..].iter().all(|&sum| sum == 16_777_218.0),
+            values[120..152].iter().all(|&sum| sum == 16_777_218.0),
             "recurrent normalization order mismatch"
         );
         for index in 0..16 {
@@ -181,7 +181,7 @@ impl Device {
             0.8125,
             0.9921875,
         ];
-        ensure!(values[112..] == gates, "phrase gate rounding mismatch");
+        ensure!(values[112..120] == gates, "phrase gate rounding mismatch");
         let quantized = [
             0., 0., 0.5, 1., 1., 1., 1.5, 2., 2., 2., 3., 4., 4., 4., 6., -6.,
         ];
