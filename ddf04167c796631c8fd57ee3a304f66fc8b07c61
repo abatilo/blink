@@ -1,0 +1,20 @@
+## Intent & Decisions
+Implement the forward pass in Rust and CUDA with a bounded workspace and one resident copy of the weights. Use the CUDA conversion intrinsics and CUB reduction and scan primitives.
+
+## Actions & Verification
+Compiled the complete cubin with CUDA 12.9 for SM120. Formatting, Clippy and seven Rust tests passed. Generated example prompt IDs with the pinned encoder.
+
+## Errors & Mistakes
+The CUDA infinity constant needed the math_constants.h header. Added the explicit include.
+
+## Attempts & Outcomes
+None
+
+## Findings & Constraints
+The initial execution path uses BF16 inputs and FP32 accumulation on the low-precision weight formats. It preserves the PLE and recurrent histories across chunks. The sparse index selects complete groups of four and retains the incomplete tail. Ties favor the lower group index. The 131072 allocation does not establish context quality.
+
+## Relevant Files & Commits
+89693e2 controls GPU transfers. See model/layout.py for the order and types of every projection. The pinned Transformers source linked in README.md defines the model equations.
+
+## Open Questions
+The generated scores, precision choices, token parity and long-context behavior still require GPU validation.
