@@ -1,0 +1,20 @@
+## Intent & Decisions
+Freeze additional cases before scoring the two models. The primary test remains 100 coding and 100 tool tasks.
+
+## Actions & Verification
+Verified all 564 token histories and limits against the independent Qwen encoder. The original 300 prompt file and the original 100 task controls still reproduce byte for byte. The interpreter passed all 164 canonical solutions and rejected all 168 negative controls. The expanded score matched 164 coding and 200 tool fixtures. Ruff format and checks passed. Tested one win and mismatched task IDs at all three denominators.
+
+## Errors & Mistakes
+A temporary Python check for the confidence intervals used the system interpreter, which lacked wasmtime. Reran it with the locked quality environment. No dependency change was needed.
+
+## Attempts & Outcomes
+The original difference in counts already represented percentage points for 100 cases. Scaling by the number of pairs gives 1.0, 0.609756 and 0.5 points per win on 100, 164 and 200 cases.
+
+## Findings & Constraints
+Keep primary and additional batches separate in both engines. A supplemental interval describes the larger sample and should not replace a weak primary result.
+
+## Relevant Files & Commits
+3f6f09a froze the primary inputs and interpreter. quality/grader.py runs generated code under WebAssembly resource limits.
+
+## Open Questions
+Compare the two checkpoints without changing either set of inputs.
