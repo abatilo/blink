@@ -1,0 +1,20 @@
+## Intent & Decisions
+Exercise failure paths in the same range reader as the actual device upload.
+
+## Actions & Verification
+Formatting, Clippy and all 26 tests passed. Tested out-of-order ranges, partial slots, a duplicated span, changed bytes, changed digest, truncation and cancellation on the first copy. The CPU cancellation test injects an error at the copy boundary. It cannot simulate an in-flight CUDA fault.
+
+## Errors & Mistakes
+After extracting the reader a destination bound still used the old length binding. cargo check caught the mistake and the bound now follows the slice length.
+
+## Attempts & Outcomes
+The production reader originally required a physical GPU, so ordinary regression tests could not reach the range verification loop.
+
+## Findings & Constraints
+Never return a usable weight allocation before all ranges and scale checks succeed. A failed copy can leave unverified bytes in the private allocation, which is dropped before readiness.
+
+## Relevant Files & Commits
+596b985 introduced the synchronized control. c39ed33 and 89693e2 preserve pinned buffer lifetime during host-to-device copies.
+
+## Open Questions
+Exercise all three modes on a published image after the change.
