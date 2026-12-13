@@ -1,0 +1,20 @@
+## Intent & Decisions
+Follow output_gate_type in all 30 recurrent blocks. Keep hidden_act for convolution and feed-forward operations.
+
+## Actions & Verification
+Reproduced incoherent predictions on ddf0416. Prompt chunking agreed but arithmetic and tool outputs failed. Isolated embedding, n-gram, attention and expert operations against separately unpacked PyTorch tensors. Verified local SM120 compilation and Rust checks.
+
+## Errors & Mistakes
+I used the default activation from the gated normalization class without checking the caller. The initial comparison repeated that error. The caller passes output_gate_type, which is sigmoid for this revision.
+
+## Attempts & Outcomes
+The uncorrected implementation repeated the same top logits for chunk sizes 1 and 256. Repeatability alone did not establish accuracy.
+
+## Findings & Constraints
+The new GPU probe compares sixteen values with the host logistic function, including zero where SiLU and sigmoid differ.
+
+## Relevant Files & Commits
+ddf0416 adds recurrent_gate. The pinned Transformers Qwen4MoeTextGatedDeltaNet constructor selects output_gate_type and the pinned model config sets it to sigmoid.
+
+## Open Questions
+Check the actual corrected model predictions and quantized activation behavior on a fresh GPU.
