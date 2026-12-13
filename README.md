@@ -4,7 +4,7 @@ Blink is an experiment in reducing the time from a fresh GPU sandbox request
 to the first useful response from Qwen4-35B-A3B. The target is a single
 RTX PRO 6000 Blackwell GPU, with a Rust server and CUDA kernels.
 
-The current image runs a version check and exits. Inference is still planned.
+The image includes a CUDA diagnostic for the SM120 GPU. Inference is still planned.
 
 ## Check a published build
 
@@ -17,20 +17,35 @@ build publishes it to GitHub Container Registry under the full Git commit
 SHA and `latest`. For a repeatable run, use the image digest in the
 [workflow summary](https://github.com/abatilo/blink/actions/workflows/image.yml).
 
-## Build locally
+## Check the GPU
 
-Install [rustup](https://rustup.rs/) and Docker with Linux container support.
-From the repository root, run the following commands.
+Run this command on a Linux host with a compatible NVIDIA driver and
+container runtime. Blink checks the device and executes a precompiled CUDA
+kernel to verify NVFP4 and MXFP8 decoding against known values.
 
 ```sh
-cargo build --locked --release --target x86_64-unknown-linux-musl
+docker run --rm --gpus 1 ghcr.io/abatilo/blink:latest check
+```
+
+In a private sandbox, use `/blink standby` as the main process to run
+`/blink check` through authenticated process execution. No shell or public
+port is needed.
+
+## Build locally
+
+Use Linux x86-64 with [rustup](https://rustup.rs/), Docker, GCC 13, curl,
+xz and Bash. From the repository root, run the following commands.
+
+```sh
+cargo build --locked --release
+bash cuda/build.sh
 docker build --platform linux/amd64 -t blink:local .
 docker run --rm --platform linux/amd64 --read-only --network none blink:local --version
 ```
 
-The pinned Rust toolchain provides the musl target and linker. The build
-produces a stripped, static binary. Docker copies only that binary into
-a `scratch` image and runs it as a non-root user.
+The build downloads and verifies NVIDIA compiler components and compiles
+native SM120 code. The runtime uses a distroless base with the dynamic
+loader for the host driver. It contains no compiler or model weights.
 
 ## Inference plan
 
@@ -39,7 +54,3 @@ a `scratch` image and runs it as a non-root user.
 - Stream text and structured tool calls through OpenAI Chat Completions.
 - Validate 131,072 total tokens first, then test up to 1,048,576.
 - Measure scheduling, image pulls, weight loading and inference together.
-
-The current image size measures the version check alone. GPU support will
-require validating the CUDA driver libraries and HTTPS trust roots in the
-runtime image.

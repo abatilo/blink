@@ -1,2 +1,3 @@
 **
-!target/x86_64-unknown-linux-musl/release/blink
+!target/release/blink
+!target/release/blink.cubin
