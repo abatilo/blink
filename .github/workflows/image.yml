@@ -36,6 +36,7 @@ jobs:
           version=$(docker run --rm --network none --read-only "$IMAGE:$GITHUB_SHA" --version)
           expected=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[0].version')
           test "$version" = "blink $expected"
+          docker run --rm --network none --read-only --entrypoint sh "$IMAGE:$GITHUB_SHA" -c 'exec /blink --version'
           docker image inspect --format 'Image size is {{.Size}} bytes.' "$IMAGE:$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the tested image to GHCR

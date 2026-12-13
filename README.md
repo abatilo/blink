@@ -28,8 +28,8 @@ docker run --rm --gpus 1 ghcr.io/abatilo/blink:latest check
 ```
 
 In a private sandbox, use `/blink standby` as the main process to run
-`/blink check` through authenticated process execution. No shell or public
-port is needed.
+`/blink check` through authenticated process execution. The image includes BusyBox
+because the sandbox uses a shell for remote commands. No public port is needed.
 
 ## Build locally
 
