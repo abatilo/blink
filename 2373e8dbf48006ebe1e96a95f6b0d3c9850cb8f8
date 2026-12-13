@@ -1,0 +1,20 @@
+## Intent & Decisions
+Keep all image publication in the main branch workflow and recover one observed registry failure without replacing a newer tag with an older commit.
+
+## Actions & Verification
+Ran actionlint with ShellCheck. Exercised the extracted function with a synthetic push command for first-attempt success, one and two transient failures, three consecutive failures and a denial. Counts and exit status matched all five cases.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The build for 84e0206 uploaded layers then failed at the manifest with unknown blob in run 49115624548. Do not rerun a superseded commit against the latest tag. Publish a new commit through the same workflow instead.
+
+## Findings & Constraints
+Only retry the exact observed error. Reuse the same local image in the existing sequential job. The commit-specific push still precedes latest. The explicitly selected shell enables pipefail so tee cannot hide a failure.
+
+## Relevant Files & Commits
+84e0206 and workflow run 49115624548 reproduced the publication error.
+
+## Open Questions
+The underlying registry cause is unknown.
