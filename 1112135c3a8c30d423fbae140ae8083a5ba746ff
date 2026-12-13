@@ -1,0 +1,20 @@
+## Intent & Decisions
+Select a file baseline before the paired trials using one image, GPU, checkpoint and set of transfer settings. Use separate invocations for each path.
+
+## Actions & Verification
+Ran the published 0208cb7 image in an RTX PRO 6000 sandbox. Verified all 10,000 primary positions and the short and chunk tests again. Ran four paths then reversed the order, verified every model block by reading it back from the GPU and confirmed termination. Checked all CSV fields and table entries against the original logs.
+
+## Errors & Mistakes
+The first diagnostic batch did not finish. I initially saw the gap after the seventh prompt. The process was blocked on input and the GPU was idle. Its earlier transfer took 137.196 seconds. I stopped that sandbox and verified completion. No file measurement occurred there.
+
+## Attempts & Outcomes
+In the replacement guest I wrote and read back the static public diagnostic input files before redirecting them into Blink. All prediction comparisons passed. The live OpenAI client uses its original streaming transport.
+
+## Findings & Constraints
+Both direct disk I/O loads finished in less than 50 seconds. The best buffered file load took 83.970 seconds. Direct uploads took 10.753 and 11.592 seconds. The repeated measurements share a guest and cannot answer the full cold start question.
+
+## Relevant Files & Commits
+0208cb7 adds the direct disk mode. c40a971 selects the range and buffer settings. 2d89c8d records the guest startup stages.
+
+## Open Questions
+The earlier anomalous network transfer is unexplained. The cold comparison must account for scheduling, image pull and source variation.
