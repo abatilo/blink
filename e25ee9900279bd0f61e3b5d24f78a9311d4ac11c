@@ -1,0 +1,20 @@
+## Intent & Decisions
+Resolve the three dependency alerts raised by the first evaluator lock without changing the benchmark or its acceptance threshold.
+
+## Actions & Verification
+Updated the uv lock for the Linux evaluator. Verified the lock and imported torch 2.15.0+cu132 and safetensors 0.8.0 on an RTX PRO 6000 with driver API 13040.
+
+## Errors & Mistakes
+I initially pinned the release used in the first experiment without checking the three later advisories. They concern the optional evaluator only.
+
+## Attempts & Outcomes
+The first paired evaluator outputs from 2.9.1 remain useful as historical data. Use the patched lock going forward and measure differences.
+
+## Findings & Constraints
+The evaluator reads only verified Safetensors. It does not load pickles, use torch.jit.script or call torch.lstm_cell. The runtime image excludes the validation directory.
+
+## Relevant Files & Commits
+d3fb57b introduced this lock. Advisories GHSA-63cw-57p8-fm3p, GHSA-rrmf-rvhw-rf47 and GHSA-qfhq-4f3w-5fph set a combined minimum of 2.13.0.
+
+## Open Questions
+Compare the two repeated passes and inspect any version drift.
