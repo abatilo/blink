@@ -7,7 +7,7 @@ extern "C" __global__ void route_logits(Run run) {
     const BF *input = run.rows[tile.source(run.count)].input;
     bool shared = tile.first == 256;
     Accumulator result = shared
-        ? multiply_dense<2048, 1>(run.block().shared_gate, input)
+        ? multiply_dense<2048, 1, 6, 64>(run.block().shared_gate, input)
         : multiply_dense<2048>(run.block().router + tile.first * 2048, input);
     #pragma unroll
     for (int index = 0; index < 4; ++index) {
@@ -33,15 +33,11 @@ extern "C" __global__ void route(Run run) {
     unsigned bits = __bfloat16_as_ushort(row.router[threadIdx.x]);
     unsigned ordered = bits ^ ((bits & 0x8000) ? 0xffff : 0x8000);
     unsigned key = (ordered << 16) | (255 - threadIdx.x);
-    float total = 0;
     for (int rank = 0; rank < 8; ++rank) {
         unsigned best = Reduce(storage).Reduce(key, cuda::maximum<unsigned>());
         if (threadIdx.x == 0) {
             selected = 255 - (best & 0xffff);
             row.experts[rank] = selected;
-            float score = expf(float(row.router[selected]) - float(row.router[row.experts[0]]));
-            row.scores[rank] = score;
-            total += score;
         }
         __syncthreads();
         if (threadIdx.x == selected) {
@@ -49,16 +45,21 @@ extern "C" __global__ void route(Run run) {
         }
         __syncthreads();
     }
-    if (threadIdx.x < 8 && run.count > 1) {
+    if (threadIdx.x >= 8) {
+        return;
+    }
+    int expert = row.experts[threadIdx.x];
+    float score = expf(float(row.router[expert]) - float(row.router[row.experts[0]]));
+    float total = score;
+    #pragma unroll
+    for (int offset = 4; offset; offset /= 2) {
+        total += __shfl_xor_sync(0xff, total, offset, 8);
+    }
+    row.scores[threadIdx.x] = rounded(score / total);
+    if (run.count > 1) {
         Routing &routing = run.history->routing;
-        int expert = row.experts[threadIdx.x];
         int slot = atomicAdd(&routing.counts[expert], 1);
         routing.assignments[expert][slot] = blockIdx.y * 8 + threadIdx.x;
-    }
-    if (threadIdx.x == 0) {
-        for (int rank = 0; rank < 8; ++rank) {
-            row.scores[rank] = rounded(row.scores[rank] / total);
-        }
     }
 }
 

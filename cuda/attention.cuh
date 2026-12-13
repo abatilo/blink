@@ -149,6 +149,10 @@ __device__ int attention_length(int tokens) {
     return min(tokens / 4, 512) * 4 + tokens % 4;
 }
 
+// The dense reference reduces an eight-key tile first. Keep its position independent of future tokens.
+constexpr int attention_padding = 8;
+static_assert((2051 + attention_padding + 15) / 16 * 16 <= 2064);
+
 extern "C" __global__ void attention_scores(Run run) {
     int head = blockIdx.x;
     Row &row = run.rows[blockIdx.y];
@@ -195,15 +199,16 @@ extern "C" __global__ void attention_scores(Run run) {
         }
     }
     __syncthreads();
-    int padded = (length + 15) / 16 * 16;
-    for (int index = threadIdx.x; index < padded; index += 256) {
-        row.probabilities[head][index] = index < length ? scores[index] / total : 0.0f;
+    int padded = (length + attention_padding + 15) / 16 * 16;
+    for (int slot = threadIdx.x; slot < padded; slot += 256) {
+        int index = slot - attention_padding;
+        row.probabilities[head][slot] = index >= 0 && index < length ? scores[index] / total : 0.0f;
     }
 }
 
 __device__ uint2 value_pairs(Run run, const Row &row, int tokens, int index, int channel) {
     int length = attention_length(tokens);
-    if (index >= length) {
+    if (index < 0 || index >= length) {
         return make_uint2(0, 0);
     }
     int position = token_position(row, tokens, index);
@@ -227,12 +232,13 @@ extern "C" __global__ void attention_values(Run run) {
     const BF *probabilities = row.probabilities[head + lane / 4];
     int channel = base + first + lane / 4;
     Accumulator result = {};
-    for (int column = 0; column < length; column += 16) {
-        int index = column + 2 * (lane % 4);
+    for (int column = 0; column < length + attention_padding; column += 16) {
+        int slot = column + 2 * (lane % 4);
+        int index = slot - attention_padding;
         uint2 lower = value_pairs(run, row, tokens, index, channel);
         uint2 upper = value_pairs(run, row, tokens, index + 8, channel);
         uint4 fragment = make_uint4(lower.x, lower.y, upper.x, upper.y);
-        accumulate(result, fragment, probabilities + index);
+        accumulate(result, fragment, probabilities + slot);
     }
     #pragma unroll
     for (int index = 0; index < 4; ++index) {

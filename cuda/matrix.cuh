@@ -221,15 +221,29 @@ __device__ void accumulate(Accumulator &product, uint4 fragment, const BF *input
           "r"(pair_word(input)), "r"(pair_word(input + 8)));
 }
 
-template<int Columns, int Rows = 16, class Weight>
+template<int Columns, int Rows = 16, int Partitions = 1, int Stripe = Columns, class Weight>
 __device__ Accumulator multiply_dense(const Weight *weights, const BF *input) {
+    static_assert(Columns % Stripe == 0 && Stripe % 16 == 0);
     int lane = threadIdx.x % 32;
     Accumulator product = {};
-    #pragma unroll 8
-    for (int column = 0; column < Columns; column += 16) {
-        int offset = column + (lane % 4) * 2;
-        uint4 fragment = fragment_at<Columns, Rows>(weights, column);
-        accumulate(product, fragment, input + offset);
+    for (int partition = 0; partition < Partitions; ++partition) {
+        Accumulator partial = {};
+        for (int base = partition * Stripe; base < Columns; base += Stripe * Partitions) {
+            #pragma unroll 8
+            for (int column = base; column < base + Stripe; column += 16) {
+                int offset = column + (lane % 4) * 2;
+                uint4 fragment = fragment_at<Columns, Rows>(weights, column);
+                accumulate(partial, fragment, input + offset);
+            }
+        }
+        if constexpr (Partitions == 1) {
+            product = partial;
+        } else {
+            #pragma unroll
+            for (int index = 0; index < 4; ++index) {
+                product.values[index] += partial.values[index];
+            }
+        }
     }
     return product;
 }
