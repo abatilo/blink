@@ -100,11 +100,11 @@ __device__ float rounded(float value) {
 }
 
 __device__ float sigmoid(float value) {
-    return 1.0f / (1.0f + __expf(-value));
+    return 1.0f / (1.0f + expf(-value));
 }
 
 __device__ float silu(float value) {
-    return value * sigmoid(value);
+    return value / (1.0f + expf(-value));
 }
 
 __device__ float sum_warp(float value) {
@@ -128,6 +128,39 @@ __device__ float sum_block(float value) {
     float result = sum;
     __syncthreads();
     return result;
+}
+
+template<int Width>
+__device__ float rms_inverse(const BF *input) {
+    static_assert(Width == 128 || Width == 256 || Width == 2048);
+    constexpr int warps = Width < 512 ? Width / 128 : 4;
+    __shared__ float totals[warps];
+    int thread = threadIdx.x;
+    if (thread < warps * 32) {
+        float value = 0;
+        #pragma unroll
+        for (int base = 0; base < Width; base += 512) {
+            #pragma unroll
+            for (int index = 0; index < 4; ++index) {
+                float element = float(input[base + thread * 4 + index]);
+                value += element * element;
+            }
+        }
+        float total = sum_warp(value);
+        if (thread % 32 == 0) {
+            totals[thread / 32] = total;
+        }
+    }
+    __syncthreads();
+    float sum = totals[0];
+    if constexpr (warps == 2) {
+        sum += totals[1];
+    }
+    if constexpr (warps == 4) {
+        sum = (sum + totals[2]) + (totals[1] + totals[3]);
+    }
+    __syncthreads();
+    return rsqrtf(sum / Width + 1e-6f);
 }
 
 __device__ float dot_bf(const BF *weights, const BF *input, int columns) {

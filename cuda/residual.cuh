@@ -10,12 +10,7 @@ extern "C" __global__ void embed(Run run) {
 extern "C" __global__ void normalize(Run run) {
     Row &row = run.rows[blockIdx.y];
     int base = blockIdx.x * 2048;
-    float partial = 0;
-    for (int index = threadIdx.x; index < 2048; index += 256) {
-        float value = float(row.residual[base + index]);
-        partial += value * value;
-    }
-    float inverse = rsqrtf(sum_block<256>(partial) / 2048 + 1e-6f);
+    float inverse = rms_inverse<2048>(row.residual + base);
     for (int index = threadIdx.x; index < 2048; index += 256) {
         int column = base + index;
         row.normalized[column] = float(row.residual[column]) * inverse * (1 + run.mixer().norm[column]);
@@ -66,7 +61,7 @@ extern "C" __global__ void vocabulary(Run run) {
     int row = run.count - run.outputs + blockIdx.y;
     float score = dot_mx(run.model->head, id, 2048, run.rows[row].input);
     if (leader()) {
-        run.logits[blockIdx.y * 248320 + id] = score;
+        run.logits[blockIdx.y * 248320 + id] = rounded(score);
     }
 }
 

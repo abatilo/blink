@@ -28,6 +28,9 @@ extern "C" __global__ void recurrent_filter(Run run) {
     value = rounded(silu(value));
     if (index < 4096) {
         value *= rsqrtf(sum_block<128>(value * value) + 1e-6f);
+        if (index < 2048) {
+            value *= rsqrtf(128.0f);
+        }
     }
     row.filtered[index] = value;
 }
@@ -63,28 +66,28 @@ extern "C" __global__ void recurrence(Run run) {
         state[index] = memory[index * 32 + lane];
     }
     const auto &attention = run.block().attention;
-    float decay_scale = -__expf(float(attention.parameters[2][head]));
+    float decay_scale = -expf(float(attention.parameters[2][head]));
     float bias = float(attention.parameters[3][head]);
     for (int token = 0; token < run.count; ++token) {
         Row &row = run.rows[token];
         float rate = float(row.parameters[head]) + bias;
-        float decay = __expf(decay_scale * (rate > 20 ? rate : log1pf(__expf(rate))));
+        float decay = expf(decay_scale * (rate > 20 ? rate : log1pf(expf(rate))));
         float beta = rounded(sigmoid(float(row.parameters[head + 32])));
         float predicted = 0;
         #pragma unroll
         for (int index = 0; index < 4; ++index) {
             state[index] *= decay;
-            predicted += state[index] * row.filtered[2048 + key_base + index * 32];
+            predicted += __fmul_rn(state[index], row.filtered[2048 + key_base + index * 32]);
         }
         float delta = (row.filtered[4096 + output] - sum_warp(predicted)) * beta;
         float result = 0;
         #pragma unroll
         for (int index = 0; index < 4; ++index) {
             int position = key_base + index * 32;
-            state[index] += delta * row.filtered[2048 + position];
-            result += state[index] * row.filtered[position];
+            state[index] += __fmul_rn(delta, row.filtered[2048 + position]);
+            result += __fmul_rn(state[index], row.filtered[position]);
         }
-        result = sum_warp(result) * rsqrtf(128.0f);
+        result = sum_warp(result);
         if (lane == 0) {
             row.attended[output] = result;
         }
@@ -103,7 +106,7 @@ extern "C" __global__ void recurrent_gate(Run run) {
     Row &row = run.rows[blockIdx.y];
     int index = blockIdx.x * 128 + threadIdx.x;
     float value = float(row.attended[index]);
-    float inverse = rsqrtf(sum_block<128>(value * value) / 128 + 1e-6f);
+    float inverse = rms_inverse<128>(row.attended + blockIdx.x * 128);
     float norm = float(run.block().attention.parameters[1][threadIdx.x]);
     row.attended[index] = recurrent_value(value * inverse, norm, float(row.extra[index]));
 }

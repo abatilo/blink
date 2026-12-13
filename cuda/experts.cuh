@@ -33,7 +33,7 @@ extern "C" __global__ void route(Run run) {
         if (threadIdx.x == 0) {
             selected = 255 - (best & 0xffff);
             row.experts[rank] = selected;
-            float score = __expf(float(row.router[selected]) - float(row.router[row.experts[0]]));
+            float score = expf(float(row.router[selected]) - float(row.router[row.experts[0]]));
             row.scores[rank] = score;
             total += score;
         }

@@ -36,20 +36,18 @@ extern "C" __global__ void phrase_project(Run run) {
     }
 }
 
+__device__ float phrase_strength(float dot) {
+    float score = rounded(rounded(dot) * rsqrtf(2048.0f));
+    float root = rounded(sqrtf(fmaxf(1e-6f, fabsf(score))));
+    return rounded(sigmoid(score == 0 ? 0 : copysignf(root, score)));
+}
+
 extern "C" __global__ void phrase_gate(Run run) {
     Row &row = run.rows[blockIdx.y];
     const Phrase &phrase = run.model->phrase;
     int base = blockIdx.x * 2048;
-    float key_square = 0;
-    float query_square = 0;
-    for (int column = threadIdx.x; column < 2048; column += 256) {
-        float key = float(row.query[base + column]);
-        float query = float(row.residual[base + column]);
-        key_square += key * key;
-        query_square += query * query;
-    }
-    float key_inverse = rsqrtf(sum_block<256>(key_square) / 2048 + 1e-6f);
-    float query_inverse = rsqrtf(sum_block<256>(query_square) / 2048 + 1e-6f);
+    float key_inverse = rms_inverse<2048>(row.query + base);
+    float query_inverse = rms_inverse<2048>(row.residual + base);
     float dot = 0;
     for (int column = threadIdx.x; column < 2048; column += 256) {
         int index = base + column;
@@ -57,15 +55,13 @@ extern "C" __global__ void phrase_gate(Run run) {
         float query = rounded(float(row.residual[index]) * query_inverse * (1 + phrase.query_norm[index]));
         dot += rounded(key * query);
     }
-    float score = rounded(sum_block<256>(dot)) * rsqrtf(2048.0f);
-    float gate = rounded(sigmoid(copysignf(sqrtf(fmaxf(1e-6f, fabsf(score))), score)));
-    float square = 0;
+    float gate = phrase_strength(sum_block<256>(dot));
     for (int column = threadIdx.x; column < 2048; column += 256) {
         float value = rounded(float(row.output[column]) * gate);
         row.mixed[base + column] = value;
-        square += value * value;
     }
-    float inverse = rsqrtf(sum_block<256>(square) / 2048 + 1e-6f);
+    __syncthreads();
+    float inverse = rms_inverse<2048>(row.mixed + base);
     for (int column = threadIdx.x; column < 2048; column += 256) {
         int index = base + column;
         row.normalized[index] = float(row.mixed[index]) * inverse * (1 + phrase.conv_norm[index]);

@@ -14,7 +14,7 @@ __device__ float decode_scale(Byte exponent) {
     return __uint_as_float(unsigned(exponent) << 23);
 }
 
-#include "recurrent.cuh"
+#include "phrase.cuh"
 #include "experts.cuh"
 
 extern "C" __global__ void check_formats(float *output) {
@@ -31,6 +31,10 @@ extern "C" __global__ void check_formats(float *output) {
     float scale = 0.25f * decode_fp8(scales[code / 8]);
     output[48 + 2 * code] = decode_fp4(packed & 15) * scale;
     output[49 + 2 * code] = decode_fp4(packed >> 4) * scale;
+    if (code < 8) {
+        const float dots[8] = {-1024, -512, -341, -96, 0, 3, 96, 1024};
+        output[112 + code] = phrase_strength(dots[code]);
+    }
     if (code >= 16) {
         return;
     }
@@ -68,5 +72,4 @@ extern "C" __global__ void check_weights(const Model *model, int *invalid) {
 }
 
 #include "residual.cuh"
-#include "phrase.cuh"
 #include "attention.cuh"

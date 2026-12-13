@@ -137,7 +137,7 @@ impl Device {
     pub fn check(&self) -> Result<()> {
         self.check_matrix()?;
         let kernel = self.module.load_function("check_formats")?;
-        let mut output = self.stream.alloc_zeros::<f32>(112)?;
+        let mut output = self.stream.alloc_zeros::<f32>(120)?;
         let config = LaunchConfig {
             grid_dim: (1, 1, 1),
             block_dim: (32, 1, 1),
@@ -167,6 +167,17 @@ impl Device {
                 "recurrent sigmoid mismatch at {index}"
             );
         }
+        let gates = [
+            141. / 16384.,
+            69. / 2048.,
+            125. / 2048.,
+            193. / 1024.,
+            0.5,
+            0.5625,
+            0.8125,
+            0.9921875,
+        ];
+        ensure!(values[112..] == gates, "phrase gate rounding mismatch");
         let quantized = [
             0., 0., 0.5, 1., 1., 1., 1.5, 2., 2., 2., 3., 4., 4., 4., 6., -6.,
         ];

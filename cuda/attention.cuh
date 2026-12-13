@@ -17,7 +17,10 @@ extern "C" __global__ void attention_project(Run run) {
 template<int Width>
 __device__ BF rotary(float value, const BF *norm, int position) {
     int column = threadIdx.x;
-    float inverse = rsqrtf(sum_block<Width>(value * value) / Width + 1e-6f);
+    __shared__ BF input[Width];
+    input[column] = value;
+    __syncthreads();
+    float inverse = rms_inverse<Width>(input);
     float normalized = rounded(value * inverse * (1 + float(norm[column])));
     __shared__ float first[64];
     if (column < 64) {
@@ -27,7 +30,8 @@ __device__ BF rotary(float value, const BF *norm, int position) {
     if (column >= 64) {
         return normalized;
     }
-    float angle = position * powf(1e7f, -float(column % 32) / 32);
+    float frequency = 1.0f / powf(1e7f, float(column % 32) / 32);
+    float angle = position * frequency;
     float other = column < 32 ? -first[column + 32] : first[column - 32];
     return rounded(normalized * rounded(cosf(angle))) + rounded(other * rounded(sinf(angle)));
 }
@@ -180,7 +184,7 @@ extern "C" __global__ void attention(Run run) {
     __syncthreads();
     float total = 0;
     for (int index = threadIdx.x; index < length; index += 256) {
-        scores[index] = __expf(scores[index] - peak);
+        scores[index] = expf(scores[index] - peak);
         total += scores[index];
     }
     float inverse = 1.0f / sum_block<256>(total);
