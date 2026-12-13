@@ -1,0 +1,20 @@
+## Intent & Decisions
+Implement the agreed streaming Chat Completions subset for one active coding session. Keep the relay and loopback server in the same image and bind only to loopback.
+
+## Actions & Verification
+Ran formatting, Clippy with warnings denied and all 19 tests. These include a live loopback request during loading, schema validation, UTF-8 output assembly, tool history and cache isolation. GPU and client integration use the subsequent CI image.
+
+## Errors & Mistakes
+A regression test reproduced acceptance of the same call ID across two turns. Moved the set of seen IDs to conversation scope. The reproducer now passes.
+
+## Attempts & Outcomes
+The authenticated execution channel needs a byte stream for the HTTP response. The relay sends the status on its own line so an SDK client can distinguish errors before consuming events.
+
+## Findings & Constraints
+Only reuse an exact extension and an explicitly repeated key. A disconnected or incomplete turn drops reuse. Do not expose hidden reasoning. A client must wait for the tool_calls finish reason before dispatch. Compile only supported schemas without external resolution.
+
+## Relevant Files & Commits
+4256cc1 provides the native prompt encoder. 139bbfa corrects the recurrent gate used by generation.
+
+## Open Questions
+Validate the end-to-end client on a fresh GPU, including cancellation and a follow-up with a real tool result.
