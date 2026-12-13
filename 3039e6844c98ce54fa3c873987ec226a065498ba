@@ -1,0 +1,20 @@
+## Intent & Decisions
+Reduce memory transactions in the 8,192-column projection while preserving the same accumulation order and BF16 conversion.
+
+## Actions & Verification
+The SM120a CUDA compiler, formatter, Clippy and 26 Rust tests passed. The baseline ee7d3a1 used 243.4 of 616.7 ms in mix_down over the profiled tool decode. On the 8,192-token retrieval the share was 30.9 percent. The baseline sandbox terminated.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Tensor Core projections on unmodified source rows reduced prefill time. They also increased the unprofiled decode step after an 8,192-token prompt from about 17 to 29 ms on separate sandboxes.
+
+## Findings & Constraints
+Both connections in each layer receive a separate set of tiles. Repeat the four injection rows to fill a 16-row tile and check every repeated value against the original. The single output mixer has no injection so it keeps the direct source layout. The extra allocation is 356,515,840 bytes.
+
+## Relevant Files & Commits
+f4cb0ad introduced the dense input projection. 2c73258 established the inverse layout check for shared projections.
+
+## Open Questions
+Compare prefill, decode and forced token predictions against 7ecf8cf in the CI image.
