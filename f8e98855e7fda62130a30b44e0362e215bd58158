@@ -1,0 +1,20 @@
+## Intent & Decisions
+Document one live streaming trial and its follow-up diagnostics separately from the paired evaluation. Count only an answer or complete validated call.
+
+## Actions & Verification
+Used the published timing image from 2d89c8d in a disposable sandbox with the pinned SDK. Verified all eight malformed requests, cancellation, a following fresh answer, two parallel calls and reordered results. Confirmed terminal status. Rechecked the first call, repeated prompt, GPU samples and local links against the records.
+
+## Errors & Mistakes
+The original transport relied on cancellation of the execution handle and on the SDK catching a missing final event. The local and GPU failures led to fixes in 7f403c4 and 82d5512. The first isolation check treated a model refusal as an incomplete stream. Keeping the complete answer and stop reason exposed the actual behavior.
+
+## Attempts & Outcomes
+The same short refusal appeared before and after other conversations. A 192-token budget still produced a refusal. The independent blue test returned the expected word. The 236-token follow-up produced an identical answer with and without prefix reuse.
+
+## Findings & Constraints
+The clocks start in different processes. A running status can arrive after loading has begun. One instrumented trial and a single prefix pair are diagnostic. Exclude both from the randomized cold trials.
+
+## Relevant Files & Commits
+2d89c8d adds guest times. 4f48f05 provided the original comparison of fresh and prior histories. 7f403c4 and 82d5512 record the client fixes. client/probe.py defines the accepted tool and file.
+
+## Open Questions
+One refusal and a small number of isolation probes cannot establish how often unexpected responses occur on other tasks.
