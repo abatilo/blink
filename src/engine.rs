@@ -211,12 +211,11 @@ impl Engine {
         Ok(())
     }
 
-    pub fn append(&mut self, tokens: &[u32], chunk: usize) -> Result<Vec<f32>> {
+    fn upload(&mut self, tokens: &[u32]) -> Result<usize> {
         ensure!(
             !tokens.is_empty() && tokens.len() <= self.tokens.len() - self.count,
             "context capacity exceeded or empty input"
         );
-        ensure!((1..=CHUNK).contains(&chunk), "invalid chunk size");
         ensure!(
             tokens.iter().all(|&id| id < VOCABULARY as u32),
             "invalid token"
@@ -225,6 +224,18 @@ impl Engine {
         self.device
             .stream
             .memcpy_htod(tokens, &mut self.tokens.slice_mut(self.count..end))?;
+        Ok(end)
+    }
+
+    pub fn prefill_chunk(&mut self, tokens: &[u32]) -> Result<()> {
+        ensure!(tokens.len() <= CHUNK, "chunk exceeds workspace");
+        self.upload(tokens)?;
+        self.forward(tokens.len(), false)
+    }
+
+    pub fn append(&mut self, tokens: &[u32], chunk: usize) -> Result<Vec<f32>> {
+        ensure!((1..=CHUNK).contains(&chunk), "invalid chunk size");
+        let end = self.upload(tokens)?;
         while self.count < end {
             let length = (end - self.count).min(chunk);
             self.forward(length, self.count + length == end)?;

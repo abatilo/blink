@@ -116,6 +116,7 @@ impl Tokenizer {
             prompt.tools(tools);
         }
         prompt.control("<|im_end|>\n");
+        let mut identifiers = HashSet::new();
         let mut cursor = 0;
         while let Some(message) = chat.messages.get(cursor) {
             cursor += 1;
@@ -139,7 +140,6 @@ impl Tokenizer {
                         prompt.content(content, true);
                     }
                     let calls = tool_calls.as_deref().unwrap_or_default();
-                    let mut identifiers = HashSet::new();
                     for Call::Function { id, function } in calls {
                         ensure!(
                             !id.is_empty() && identifiers.insert(id),
@@ -285,6 +285,17 @@ mod tests {
         let fixture = include_str!("../model/chat.jsonl").lines().last().unwrap();
         let mut conversation: Value = serde_json::from_str(fixture).unwrap();
         conversation["messages"][2]["tool_call_id"] = "unknown".into();
+        let chat = serde_json::from_value(conversation).unwrap();
+        assert!(tokenizer.encode(&chat).is_err());
+    }
+
+    #[test]
+    fn tool_ids_must_be_unique_across_assistant_turns() {
+        let tokenizer = Tokenizer::new().unwrap();
+        let fixture = include_str!("../model/chat.jsonl").lines().last().unwrap();
+        let mut conversation: Value = serde_json::from_str(fixture).unwrap();
+        let messages = conversation["messages"].as_array_mut().unwrap();
+        messages.extend_from_within(..);
         let chat = serde_json::from_value(conversation).unwrap();
         assert!(tokenizer.encode(&chat).is_err());
     }

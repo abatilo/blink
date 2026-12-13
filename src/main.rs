@@ -1,11 +1,16 @@
+mod chat;
 mod checkpoint;
 mod download;
 mod engine;
 mod gpu;
 mod loader;
+mod output;
 mod plan;
 mod predict;
+mod relay;
+mod server;
 mod tokenizer;
+mod tools;
 
 use anyhow::{Result, bail};
 use std::{env, thread};
@@ -16,6 +21,10 @@ fn main() -> Result<()> {
         bail!("expected one command");
     };
     match command.as_str() {
+        "relay" if options.is_empty() || options == ["--wait"] => {
+            relay::submit(!options.is_empty())?
+        }
+        "serve" => server::run(options)?,
         "predict" => predict::run(options)?,
         "load" => {
             let settings = plan::Settings::parse(options)?;

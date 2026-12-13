@@ -4,7 +4,7 @@ Blink is an experiment in reducing the time from a fresh GPU sandbox request
 to the first useful response from Qwen4-35B-A3B. The target is a single
 RTX PRO 6000 Blackwell GPU, with a Rust server and CUDA kernels.
 
-The image runs a text-only Qwen4 forward pass from token IDs. It uses the
+Blink serves streaming text and function calls on loopback. It uses the
 [pinned NVFP4 checkpoint](model/README.md) and the model's MXFP8 and BF16
 tensors. This is experimental. Quality and long-context behavior are under test.
 
@@ -54,6 +54,48 @@ The reference for layer order, normalization and cache behavior is the
 [Transformers implementation](https://github.com/huggingface/transformers/blob/2f1c5dc47ad0f1e3f3456cd6925f070258a54f0b/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py).
 Blink reads the low-precision weights in place and uses BF16 activations
 with floating-point accumulation. It uses greedy selection.
+
+## Serve a conversation
+
+Start `/blink serve` inside the GPU sandbox. The HTTP server listens on
+`127.0.0.1:8080` inside the sandbox. It loads the checkpoint once. Keep
+the listener private because Blink does not authenticate HTTP clients.
+
+- `GET /health` checks the process. `GET /ready` returns 200 after the
+  weights load and a forward pass succeeds.
+- `GET /v1/models` lists the model ID `blink`.
+- `POST /v1/chat/completions` returns a stream of server-sent events.
+  The server returns 503 during startup, 429 during an active generation
+  and 400 for malformed requests or a prompt that exceeds the token budget.
+
+Use authenticated sandbox execution to run the following command in the
+same sandbox. The relay waits up to 180 seconds for readiness. It prints
+the HTTP status on the first line and then the response body.
+
+```sh
+echo '{"model":"blink","messages":[{"role":"user","content":"What is 2 + 2?"}],"stream":true,"max_completion_tokens":64}' | /blink relay --wait
+```
+
+Set `stream` to `true`. Omit `temperature` or set it to zero. The
+default completion budget is 512 tokens. The server caps the prompt and
+completion together at 131,072 tokens. Validation of this full length is
+in progress. Set `stream_options.include_usage` to `true` to receive the
+token counts. Send the same `prompt_cache_key` only for turns from one
+session. Blink can reuse the last completed turn when the new prompt
+extends the exact token sequence. Omitting the key starts fresh.
+
+Pass OpenAI function definitions in `tools`. Use `tool_choice` of `auto`
+or `none`. Parameters must use an object schema. Blink supports nested
+properties, arrays, single types, required fields, boolean
+`additionalProperties`, enumerations and common size and number bounds.
+It rejects references and schema composition. The server validates each
+function and its arguments before emitting `delta.tool_calls`.
+
+Collect argument fragments by index. Only dispatch tools after the
+`tool_calls` finish reason and a complete stream. Check permissions and
+validate arguments in the caller. Append the assistant turn and one
+`tool` message per call with the matching `tool_call_id`. Blink does
+not execute tools.
 
 ## Build locally
 
