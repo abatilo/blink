@@ -35,10 +35,24 @@ struct alignas(128) Row {
     Activations<512> down[8];
 };
 
+struct ExpertTile {
+    int expert;
+    int offset;
+    int length;
+};
+
+struct Routing {
+    int counts[256];
+    int assignments[256][1024];
+    ExpertTile tiles[1024 + 224];
+    int total;
+};
+
 struct History {
     float recurrent[30][32][128][128];
     BF convolution[30][3][8192];
     BF phrase[9][8192];
+    Routing routing;
 };
 
 struct Cache {
@@ -138,15 +152,6 @@ __device__ float fp4_at(Matrix weights, int index) {
     Byte code = weights.data[index / 2];
     code = (index & 1) ? code >> 4 : code & 15;
     return decode_fp4(code) * decode_fp8(weights.scales[index / 16]);
-}
-
-__device__ float dot_fp4(ExpertMatrix weights, int row, int columns, Matrix input) {
-    float value = 0;
-    for (int index = threadIdx.x % 32; index < columns; index += 32) {
-        float weight = fp4_at(weights.matrix, row * columns + index);
-        value = fmaf(weight, fp4_at(input, index), value);
-    }
-    return sum_warp(value) * (*weights.scale * *weights.input_scale);
 }
 
 __device__ int warp_row() {

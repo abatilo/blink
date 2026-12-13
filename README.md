@@ -59,7 +59,9 @@ The reference for layer order, normalization and cache behavior is the
 [Transformers implementation](https://github.com/huggingface/transformers/blob/2f1c5dc47ad0f1e3f3456cd6925f070258a54f0b/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py).
 Blink reads the low-precision weights in place. It quantizes the routed
 expert inputs to NVFP4 in groups of 16 using the checkpoint's calibration.
-The shared experts and attention projections take BF16 inputs. Blink uses
+Blink groups up to eight tokens that select the same expert. Blackwell
+Tensor Cores multiply their packed values with the packed weights. The
+shared experts and attention projections take BF16 inputs. Blink uses
 floating-point accumulation and greedy selection.
 
 ## Serve a conversation
@@ -117,7 +119,7 @@ docker run --rm --platform linux/amd64 --read-only --network none blink:local --
 ```
 
 The build downloads and verifies NVIDIA compiler components and compiles
-native SM120 code. The runtime uses a distroless base with the dynamic
+native SM120a code. The runtime uses a distroless base with the dynamic
 loader for the host driver. It contains no compiler or model weights.
 
 ## Inference plan

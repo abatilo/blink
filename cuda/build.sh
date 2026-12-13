@@ -19,4 +19,4 @@ fetch_component cuda_cudart 12.9.79 1f6ad42d4f530b24bfa35894ccf6b7209d2354f59101
 fetch_component cuda_cccl 12.9.27 8b1a5095669e94f2f9afd7715533314d418179e9452be61e2fde4c82a3e542aa
 
 mkdir -p target/release
-"$toolkit/bin/nvcc" -std=c++17 -O3 -arch=sm_120 --cubin cuda/blink.cu -o target/release/blink.cubin
+"$toolkit/bin/nvcc" -std=c++17 -O3 -arch=sm_120a --cubin cuda/blink.cu -o target/release/blink.cubin

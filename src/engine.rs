@@ -138,7 +138,9 @@ impl Engine {
                 .insert(name, self.device.module.load_function(name).context(name)?);
         }
         let tokens = match name {
-            "recurrence" | "recurrent_history" | "phrase_history" | "vocabulary" => 1,
+            "recurrence" | "recurrent_history" | "phrase_history" | "vocabulary"
+            | "group_experts" => 1,
+            "expert_up" | "expert_down" => (8 * run.count).min(run.count + 224),
             _ => run.count,
         };
         let config = LaunchConfig {
@@ -224,10 +226,15 @@ impl Engine {
             self.mix(run)?;
             self.launch("route_logits", run, 33, 256)?;
             self.launch("route", run, 1, 256)?;
+            if count > 1 {
+                self.launch("group_experts", run, 1, 256)?;
+            }
             self.launch("pack_gate_input", run, 4, 256)?;
-            self.launch("expert_up", run, 576, 256)?;
+            self.launch("expert_up", run, 8, 128)?;
+            self.launch("shared_up", run, 64, 256)?;
             self.launch("pack_down_input", run, 8, 256)?;
-            self.launch("expert_down", run, 2304, 256)?;
+            self.launch("expert_down", run, 32, 128)?;
+            self.launch("shared_down", run, 256, 256)?;
             self.launch("combine", run, 8, 256)?;
             self.launch("inject", run, 32, 256)?;
         }

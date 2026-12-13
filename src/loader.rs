@@ -159,6 +159,7 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
         pool.install(|| rayon::join(|| checkpoint.resolve(settings.workers), Device::open));
     let sources = sources?;
     let device = device?;
+    device.check_matrix()?;
     let ready = start.elapsed().as_secs_f64();
     let bytes = unsafe { device.stream.alloc::<u8>(TEXT_BYTES)? };
     let base = bytes.device_ptr(&device.stream).0;

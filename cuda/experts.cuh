@@ -1,5 +1,6 @@
 #pragma once
-#include "runtime.cuh"
+#include "matrix.cuh"
+#include <cub/block/block_scan.cuh>
 
 extern "C" __global__ void route_logits(Run run) {
     Row &row = run.rows[blockIdx.y];
@@ -41,6 +42,12 @@ extern "C" __global__ void route(Run run) {
             key = 0;
         }
         __syncthreads();
+    }
+    if (threadIdx.x < 8 && run.count > 1) {
+        Routing &routing = run.history->routing;
+        int expert = row.experts[threadIdx.x];
+        int slot = atomicAdd(&routing.counts[expert], 1);
+        routing.assignments[expert][slot] = blockIdx.y * 8 + threadIdx.x;
     }
     if (threadIdx.x == 0) {
         for (int rank = 0; rank < 8; ++rank) {
@@ -84,35 +91,102 @@ extern "C" __global__ void pack_down_input(Run run) {
     quantize(row.intermediate[rank], row.down[rank], scale, threadIdx.x);
 }
 
-template<int Projection>
-__device__ float expert_dot(Run run, Row &row, int rank, int output, const BF *input) {
-    constexpr int columns = Projection == 2 ? 512 : 2048;
-    if (rank == 8) {
-        return dot_mx(run.block().shared[Projection], output, columns, input);
+extern "C" __global__ void group_experts(Run run) {
+    using Scan = cub::BlockScan<int, 256>;
+    __shared__ typename Scan::TempStorage storage;
+    int expert = threadIdx.x;
+    Routing &routing = run.history->routing;
+    int count = routing.counts[expert];
+    int start, total;
+    Scan(storage).ExclusiveSum((count + 7) / 8, start, total);
+    for (int offset = 0; offset < count; offset += 8) {
+        routing.tiles[start + offset / 8] = {expert, offset, min(8, count - offset)};
     }
-    auto weights = run.block().experts[row.experts[rank]][Projection];
-    Matrix packed = Projection == 2 ? row.down[rank].matrix() : row.routed.matrix();
-    return dot_fp4(weights, output, columns, packed);
+    if (expert == 0) {
+        routing.total = total;
+    }
+    routing.counts[expert] = 0;
+}
+
+__device__ int assignment(Run run, ExpertTile tile, int column) {
+    if (run.count == 1) {
+        return blockIdx.y;
+    }
+    return run.history->routing.assignments[tile.expert][tile.offset + column];
+}
+
+__device__ float gated_product(float gate, float up) {
+    return rounded(silu(rounded(gate))) * rounded(up);
+}
+
+template<bool Down>
+__device__ void routed_projection(Run run) {
+    int lane = threadIdx.x % 32;
+    int first = warp_row() * 16;
+    ExpertTile tile;
+    if (run.count == 1) {
+        tile = {run.rows[0].experts[blockIdx.y], 0, 1};
+    } else {
+        const Routing &routing = run.history->routing;
+        if (blockIdx.y >= routing.total) {
+            return;
+        }
+        tile = routing.tiles[blockIdx.y];
+    }
+    int source = assignment(run, tile, min(lane / 4, tile.length - 1));
+    const Row &row = run.rows[source / 8];
+    Matrix input = Down ? row.down[source % 8].matrix() : row.routed.matrix();
+    const auto &weights = run.block().experts[tile.expert];
+    ExpertMatrix projection = weights[Down ? 2 : 0];
+    float scale = *projection.scale * *projection.input_scale;
+    Accumulator result = multiply_fp4<Down ? 512 : 2048>(projection.matrix, first, input);
+    if constexpr (!Down) {
+        Accumulator up = multiply_fp4<2048>(weights[1].matrix, first, input);
+        for (int index = 0; index < 4; ++index) {
+            result.values[index] = gated_product(result.values[index] * scale, up.values[index] * scale);
+        }
+    }
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int column = 2 * (lane % 4) + index % 2;
+        if (column < tile.length) {
+            int destination = assignment(run, tile, column);
+            Row &target = run.rows[destination / 8];
+            int rank = destination % 8;
+            int channel = first + lane / 4 + (index / 2) * 8;
+            if constexpr (Down) {
+                target.expert_output[rank][channel] = result.values[index] * scale;
+            } else {
+                target.intermediate[rank][channel] = result.values[index];
+            }
+        }
+    }
 }
 
 extern "C" __global__ void expert_up(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int output = warp_row() % 512;
-    int rank = warp_row() / 512;
-    float gate = expert_dot<0>(run, row, rank, output, row.input);
-    float up = expert_dot<1>(run, row, rank, output, row.input);
-    if (leader()) {
-        row.intermediate[rank][output] = rounded(silu(rounded(gate))) * rounded(up);
-    }
+    routed_projection<false>(run);
 }
 
 extern "C" __global__ void expert_down(Run run) {
+    routed_projection<true>(run);
+}
+
+extern "C" __global__ void shared_up(Run run) {
     Row &row = run.rows[blockIdx.y];
-    int column = warp_row() % 2048;
-    int rank = warp_row() / 2048;
-    float value = expert_dot<2>(run, row, rank, column, row.intermediate[rank]);
+    int output = warp_row();
+    float gate = dot_mx(run.block().shared[0], output, 2048, row.input);
+    float up = dot_mx(run.block().shared[1], output, 2048, row.input);
     if (leader()) {
-        row.expert_output[rank][column] = value;
+        row.intermediate[8][output] = gated_product(gate, up);
+    }
+}
+
+extern "C" __global__ void shared_down(Run run) {
+    Row &row = run.rows[blockIdx.y];
+    int column = warp_row();
+    float value = dot_mx(run.block().shared[2], column, 512, row.intermediate[8]);
+    if (leader()) {
+        row.expert_output[8][column] = value;
     }
 }
 
