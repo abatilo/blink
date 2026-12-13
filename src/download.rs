@@ -71,24 +71,38 @@ impl Remote {
     }
 
     pub fn read(&self, offset: usize, destination: &mut [u8]) -> Result<()> {
+        self.stream(offset, destination.len(), |reader| {
+            reader.read_exact(destination)?;
+            Ok(())
+        })
+    }
+
+    pub fn stream(
+        &self,
+        offset: usize,
+        length: usize,
+        mut consume: impl FnMut(&mut dyn Read) -> Result<()>,
+    ) -> Result<()> {
         ensure!(
-            !destination.is_empty()
-                && offset <= self.bytes
-                && destination.len() <= self.bytes - offset,
+            length != 0 && offset <= self.bytes && length <= self.bytes - offset,
             "invalid range"
         );
-        let end = offset + destination.len() - 1;
+        let end = offset + length - 1;
         let range = format!("bytes={offset}-{end}");
         let expected = format!("bytes {offset}-{end}/{}", self.bytes);
         retry(
             || self.client.get(&self.url).set("Range", &range),
-            |response| read_range(response, &expected, destination),
+            |response| read_range(response, &expected, &mut consume),
         )
         .with_context(|| format!("download {range}"))
     }
 }
 
-fn read_range(response: Response, expected: &str, destination: &mut [u8]) -> Result<()> {
+fn read_range(
+    response: Response,
+    expected: &str,
+    consume: impl FnOnce(&mut dyn Read) -> Result<()>,
+) -> Result<()> {
     ensure!(
         response.status() == 206,
         "range status {}",
@@ -99,7 +113,7 @@ fn read_range(response: Response, expected: &str, destination: &mut [u8]) -> Res
         "wrong Content-Range"
     );
     let mut reader = response.into_reader();
-    reader.read_exact(destination)?;
+    consume(&mut reader)?;
     if reader.read(&mut [0])? != 0 {
         bail!("unexpected bytes after range");
     }
@@ -125,7 +139,10 @@ mod tests {
                 format!("HTTP/1.1 {status} test\r\nContent-Range: {header}\r\n\r\n{body}")
                     .parse()
                     .unwrap();
-            let result = read_range(response, expected, &mut buffer);
+            let result = read_range(response, expected, |reader| {
+                reader.read_exact(&mut buffer)?;
+                Ok(())
+            });
             assert_eq!(
                 result.is_ok(),
                 status == 206 && header == expected && body == "abc"

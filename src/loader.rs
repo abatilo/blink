@@ -1,0 +1,238 @@
+use crate::checkpoint::{BLOCK, Checkpoint, MIB, TEXT_BYTES};
+use crate::download::Remote;
+use crate::gpu::Device;
+use crate::plan::{self, Part, Settings};
+use anyhow::{Context, Result, ensure};
+use cudarc::driver::{CudaSlice, DevicePtr, LaunchConfig, PinnedHostSlice, PushKernelArg};
+use rayon::prelude::*;
+use sha2::{Digest, Sha256};
+use std::fs::{File, remove_file};
+use std::io::Read;
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+pub struct Weights {
+    bytes: CudaSlice<u8>,
+    pub pointers: CudaSlice<u64>,
+}
+
+impl Weights {
+    fn validate(&self, device: &Device) -> Result<()> {
+        let kernel = device.module.load_function("check_weights")?;
+        let mut invalid = device.stream.alloc_zeros::<i32>(1)?;
+        let config = LaunchConfig {
+            grid_dim: (40, 1, 1),
+            block_dim: (256, 1, 1),
+            shared_mem_bytes: 0,
+        };
+        unsafe {
+            device
+                .stream
+                .launch_builder(&kernel)
+                .arg(&self.pointers)
+                .arg(&mut invalid)
+                .launch(config)?
+        };
+        let count = device.stream.clone_dtoh(&invalid)?[0];
+        ensure!(count == 0, "invalid scale groups: {count}");
+        Ok(())
+    }
+
+    pub fn verify_device(&self, device: &Device) -> Result<()> {
+        let start = Instant::now();
+        let parts = plan::requests(&Checkpoint::pinned()?, BLOCK)?;
+        parts.par_iter().try_for_each(|part| -> Result<()> {
+            let view = self
+                .bytes
+                .slice(part.destination..part.destination + part.bytes);
+            let bytes = device.stream.clone_dtoh(&view)?;
+            ensure!(
+                &Sha256::digest(&bytes)[..] == part.hash(0),
+                "device hash mismatch at {}",
+                part.destination
+            );
+            Ok(())
+        })?;
+        println!(
+            "verified_device_bytes={TEXT_BYTES} blocks={} elapsed={:.3}",
+            parts.len(),
+            start.elapsed().as_secs_f64()
+        );
+        Ok(())
+    }
+}
+
+fn spool(parts: &[Part], sources: &[Remote], slot: usize) -> Result<File> {
+    let path = std::env::temp_dir().join(format!("blink-{}", std::process::id()));
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .context("create scratch file")?;
+    remove_file(path)?;
+    parts.par_iter().try_for_each_init(
+        || vec![0; slot],
+        |buffer, part| {
+            sources[part.shard].stream(part.source, part.bytes, |reader| {
+                for position in (0..part.bytes).step_by(slot) {
+                    let length = slot.min(part.bytes - position);
+                    let chunk = &mut buffer[..length];
+                    reader.read_exact(chunk)?;
+                    file.write_all_at(chunk, (part.destination + position) as u64)
+                        .context("write scratch file")?;
+                }
+                Ok(())
+            })
+        },
+    )?;
+    Ok(file)
+}
+
+struct Upload<'a> {
+    device: &'a Device,
+    bytes: Mutex<CudaSlice<u8>>,
+    slot: usize,
+}
+
+impl Upload<'_> {
+    fn copy(
+        &self,
+        part: &Part,
+        buffer: &mut PinnedHostSlice<u8>,
+        reader: &mut dyn Read,
+    ) -> Result<()> {
+        let mut hasher = Sha256::new();
+        for position in (0..part.bytes).step_by(self.slot) {
+            let length = self.slot.min(part.bytes - position);
+            let chunk = &mut buffer.as_mut_slice()?[..length];
+            reader.read_exact(chunk)?;
+            for (index, piece) in chunk.chunks(BLOCK).enumerate() {
+                let offset = position + index * BLOCK;
+                let end = offset + piece.len();
+                hasher.update(piece);
+                if end == part.bytes || end.is_multiple_of(BLOCK) {
+                    ensure!(
+                        &hasher.finalize_reset()[..] == part.hash(offset / BLOCK),
+                        "hash mismatch in shard {} at {}",
+                        part.shard + 1,
+                        part.source + offset
+                    );
+                }
+            }
+            let begin = part.destination + position;
+            let mut bytes = self.bytes.lock().unwrap();
+            let mut destination = bytes.slice_mut(begin..begin + length);
+            if length == self.slot {
+                self.device.stream.memcpy_htod(buffer, &mut destination)?;
+            } else {
+                self.device
+                    .stream
+                    .memcpy_htod(&chunk[..], &mut destination)?;
+                self.device.stream.synchronize()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn load(settings: Settings) -> Result<(Device, Weights)> {
+    let start = Instant::now();
+    let checkpoint = Checkpoint::pinned()?;
+    let parts = plan::requests(&checkpoint, settings.range)?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(settings.workers)
+        .build()?;
+    let (sources, device) =
+        pool.install(|| rayon::join(|| checkpoint.resolve(settings.workers), Device::open));
+    let sources = sources?;
+    let device = device?;
+    let ready = start.elapsed().as_secs_f64();
+    let bytes = unsafe { device.stream.alloc::<u8>(TEXT_BYTES)? };
+    let base = bytes.device_ptr(&device.stream).0;
+    let pointers = device.stream.clone_htod(&plan::addresses(base)?)?;
+    let upload = Upload {
+        device: &device,
+        bytes: Mutex::new(bytes),
+        slot: settings.slot,
+    };
+    let transfer = Instant::now();
+    eprintln!(
+        "resolved={ready:.3} workers={} requests={} pool_mib={} file={}",
+        settings.workers,
+        parts.len(),
+        settings.workers * settings.slot / MIB,
+        settings.file
+    );
+    let file = if settings.file {
+        let file = pool.install(|| spool(&parts, &sources, settings.slot))?;
+        eprintln!("downloaded_to_file={:.3}", transfer.elapsed().as_secs_f64());
+        Some(file)
+    } else {
+        None
+    };
+    let next = AtomicUsize::new(0);
+    let results = pool.broadcast(|_| -> Result<()> {
+        let mut slot = unsafe {
+            device
+                .context
+                .alloc_pinned_with_flags::<u8>(settings.slot, 0)?
+        };
+        unsafe { slot.as_mut_ptr()?.write_bytes(0, settings.slot) };
+        while let Some(part) = parts.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let result = if let Some(file) = &file {
+                upload.copy(
+                    part,
+                    &mut slot,
+                    &mut FileReader {
+                        file,
+                        offset: part.destination as u64,
+                    },
+                )
+            } else {
+                sources[part.shard].stream(part.source, part.bytes, |reader| {
+                    upload.copy(part, &mut slot, reader)
+                })
+            };
+            if let Err(error) = result {
+                next.store(parts.len(), Ordering::Relaxed);
+                return Err(error);
+            }
+        }
+        Ok(())
+    });
+    for result in results {
+        result?;
+    }
+    device.stream.synchronize()?;
+    let uploaded = transfer.elapsed().as_secs_f64();
+    let weights = Weights {
+        bytes: upload.bytes.into_inner().unwrap(),
+        pointers,
+    };
+    weights.validate(&device)?;
+    let (free, total) = device.context.mem_get_info()?;
+    eprintln!(
+        "text_bytes={TEXT_BYTES} transfer={uploaded:.3} GBps={:.3} loaded={:.3} used_bytes={}",
+        TEXT_BYTES as f64 / 1e9 / uploaded,
+        start.elapsed().as_secs_f64(),
+        total - free
+    );
+    Ok((device, weights))
+}
+
+struct FileReader<'a> {
+    file: &'a File,
+    offset: u64,
+}
+
+impl Read for FileReader<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.file.read_at(bytes, self.offset)?;
+        self.offset += count as u64;
+        Ok(count)
+    }
+}

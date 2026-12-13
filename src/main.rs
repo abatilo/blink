@@ -1,16 +1,24 @@
 mod checkpoint;
 mod download;
 mod gpu;
+mod loader;
+mod plan;
 
 use anyhow::{Result, bail};
 use std::{env, thread};
 
 fn main() -> Result<()> {
     let arguments = env::args().skip(1).collect::<Vec<_>>();
-    let [command] = arguments.as_slice() else {
+    let Some((command, options)) = arguments.split_first() else {
         bail!("expected one command");
     };
     match command.as_str() {
+        "load" => {
+            let settings = plan::Settings::parse(options)?;
+            let (device, weights) = loader::load(settings)?;
+            weights.verify_device(&device)?;
+        }
+        _ if !options.is_empty() => bail!("unexpected arguments"),
         "--version" => println!(concat!("blink ", env!("CARGO_PKG_VERSION"))),
         "index" => checkpoint::index()?,
         "check" => gpu::Device::open()?.check()?,
