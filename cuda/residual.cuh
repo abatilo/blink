@@ -17,10 +17,41 @@ extern "C" __global__ void normalize(Run run) {
     }
 }
 
+constexpr int mixer_columns = 256;
+
+template<int Partitions>
+__device__ Accumulator mix_product(const uint4 *weights, const BF *input, bool active,
+                                   uint4 fragments[mixer_columns * 2]) {
+    constexpr int width = 8192 / Partitions;
+    int lane = threadIdx.x % 32;
+    Accumulator product = {};
+    for (int partition = 0; partition < Partitions; ++partition) {
+        Accumulator partial = {};
+        for (int base = partition * width; base < (partition + 1) * width; base += mixer_columns) {
+            #pragma unroll
+            for (int index = threadIdx.x; index < mixer_columns * 2; index += 128) {
+                fragments[index] = weights[base * 2 + index];
+            }
+            __syncthreads();
+            if (active) {
+                #pragma unroll
+                for (int column = 0; column < mixer_columns; column += 16) {
+                    int offset = base + column + (lane % 4) * 2;
+                    accumulate(partial, fragments[2 * column + lane], input + offset);
+                }
+            }
+            __syncthreads();
+        }
+        product.merge<Partitions>(partial);
+    }
+    return product;
+}
+
 extern "C" __global__ void mix_down(Run run) {
-    DenseTile tile;
+    int group = blockIdx.y * (blockDim.x / 32) + threadIdx.x / 32;
+    DenseTile tile(blockIdx.x * 16, group * 8);
     bool injection = tile.first == 256;
-    if (injection && run.stage == 2) {
+    if (run.stage == 2 && (injection || tile.start >= run.count)) {
         return;
     }
     const BF *input = run.rows[tile.source(run.count)].normalized;
@@ -29,8 +60,10 @@ extern "C" __global__ void mix_down(Run run) {
         result = multiply_dense<8192>(run.mixer().down + tile.first * 8192, input);
     } else {
         const uint4 *weights = run.expanded[run.layer].mixer[run.stage] + tile.first * (8192 / 8);
-        result = injection ? multiply_dense<8192, 4, 4, 2048>(weights, input)
-                           : multiply_dense<8192>(weights, input);
+        __shared__ uint4 fragments[mixer_columns * 2];
+        bool active = tile.start < run.count;
+        result = injection ? mix_product<4>(weights, input, active, fragments)
+                           : mix_product<1>(weights, input, active, fragments);
     }
     #pragma unroll
     for (int index = 0; index < 4; ++index) {

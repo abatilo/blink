@@ -241,8 +241,9 @@ impl Engine {
             "vocabulary" => run.outputs.div_ceil(8),
             "index_scores" => run.count.div_ceil(16),
             "choose_token" => run.outputs,
-            "mix_down" | "mix_up" | "route_logits" | "phrase_project" | "project_input"
-            | "project_output" | "shared_up" | "shared_down" => run.count.div_ceil(8),
+            "mix_down" => run.count.div_ceil(8 * (threads / 32)),
+            "mix_up" | "route_logits" | "phrase_project" | "project_input" | "project_output"
+            | "shared_up" | "shared_down" => run.count.div_ceil(8),
             "expert_up" | "expert_down" => (8 * run.count).min(run.count + 224),
             _ => run.count,
         };
@@ -273,7 +274,7 @@ impl Engine {
 
     fn mix(&mut self, run: Run) -> Result<()> {
         self.launch("normalize", run, 4, 256)?;
-        self.launch("mix_down", run, 17, 32)?;
+        self.launch("mix_down", run, 17, 128)?;
         self.launch("mix_up", run, 32, 128)
     }
 

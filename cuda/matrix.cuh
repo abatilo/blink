@@ -7,6 +7,18 @@ __device__ unsigned word(const Byte *data) {
 
 struct Accumulator {
     float values[4];
+
+    template<int Partitions>
+    __device__ void merge(Accumulator partial) {
+        if constexpr (Partitions == 1) {
+            *this = partial;
+        } else {
+            #pragma unroll
+            for (int index = 0; index < 4; ++index) {
+                values[index] += partial.values[index];
+            }
+        }
+    }
 };
 
 template<int Columns>
@@ -242,14 +254,7 @@ __device__ Accumulator multiply_dense(const Weight *weights, const BF *input) {
                 accumulate(partial, fragment, input + offset);
             }
         }
-        if constexpr (Partitions == 1) {
-            product = partial;
-        } else {
-            #pragma unroll
-            for (int index = 0; index < 4; ++index) {
-                product.values[index] += partial.values[index];
-            }
-        }
+        product.merge<Partitions>(partial);
     }
     return product;
 }
@@ -259,7 +264,8 @@ struct DenseTile {
     int start;
     int lane;
 
-    __device__ DenseTile() : first(warp_row() * 16), start(blockIdx.y * 8), lane(threadIdx.x % 32) {}
+    __device__ DenseTile(int row, int token) : first(row), start(token), lane(threadIdx.x % 32) {}
+    __device__ DenseTile() : DenseTile(warp_row() * 16, blockIdx.y * 8) {}
 
     __device__ int source(int count) const { return min(start + lane / 4, count - 1); }
     __device__ int destination(int index) const { return start + 2 * (lane % 4) + index % 2; }
