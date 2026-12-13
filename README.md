@@ -6,7 +6,11 @@ RTX PRO 6000 Blackwell GPU, with a Rust server and CUDA kernels.
 
 Blink serves streaming text and function calls on loopback. It uses the
 [pinned NVFP4 checkpoint](model/README.md) and the model's MXFP8 and BF16
-tensors. This is experimental. Quality and long-context behavior are under test.
+tensors. Blink is experimental. In the [task evaluation](quality/results.md),
+Blink passed 150 of 164 coding tasks and all 200 synthetic tool tasks.
+The coding results leave open a loss of more than two percentage points
+relative to the official FP8 checkpoint. The [prediction test](validation)
+checks the engine against the same NVFP4 weights.
 
 ## Check a published build
 

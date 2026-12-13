@@ -1,5 +1,8 @@
 # Paired coding and tool evaluation
 
+Read the [results and disagreements](results.md) and the
+[FP8 reference instructions](reference.md).
+
 Compare one greedy response per task from two models. Use the same 300
 histories, reasoning disabled, with no sampling, retries or answer selection.
 Score coding and tool use separately. Keep these cases out of tuning.
