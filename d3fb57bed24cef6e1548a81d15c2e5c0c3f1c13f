@@ -1,0 +1,20 @@
+## Intent & Decisions
+Verify the pinned text weights independently of CUDA address mapping and execution. Keep a strict 9,990 of 10,000 top-one gate. Use fixed inputs to avoid cascading differences after one token.
+
+## Actions & Verification
+Ran two independent passes on an RTX PRO 6000 with complete verified source shards. Both produced identical top-five outputs. The Python and Rust encoders matched the entire fixture digest. Ruff, comparison error checks and the live negative test passed. The a97c8d2 engine matched 8,651 top-one and 9,726 top-five predictions. The comparison correctly exited with status 1. The validation sandbox and the native test sandbox both terminated.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The new hardware expert path and 490b98a produced identical token IDs and top scores for eight shared examples. Short generations alone missed the broader disagreement.
+
+## Findings & Constraints
+The evaluator uses named tensors, BF16 head rounding, static per-projection calibration and dense causal attention up to 2,048 tokens. The CUDA output head currently retains FP32 logits. The evaluator cannot establish sparse attention correctness. Code histories stay pinned across later edits.
+
+## Relevant Files & Commits
+84e0206 fixes the code histories. a97c8d2 supplies score mode. model/checkpoint.json pins all original file digests.
+
+## Open Questions
+Isolate intermediate differences and keep the release gate blocked until resolved.
