@@ -97,6 +97,9 @@ __device__ uint4 expand_fragment(Matrix matrix, int first, int column) {
                       scaled_pair(data + 8, lower), scaled_pair(data + 8 * Columns + 8, upper));
 }
 
+template<int Columns, int Rows>
+__device__ uint4 fragment_at(const BF *weights, int column);
+
 extern "C" __global__ void prepare_projections(const Model *model, ExpandedLayer *layers) {
     int layer = blockIdx.y;
     int tile = warp_row();
@@ -119,6 +122,18 @@ extern "C" __global__ void prepare_projections(const Model *model, ExpandedLayer
         return;
     }
     tile -= ExpandedLayer::output_tiles;
+    if (tile >= 3 * ExpandedLayer::shared_tiles) {
+        tile -= 3 * ExpandedLayer::shared_tiles;
+        int stage = tile / ExpandedLayer::mixer_tiles;
+        tile %= ExpandedLayer::mixer_tiles;
+        const Connection &connection = model->layers[layer].connection(stage);
+        int first = tile / 512 * 16;
+        int column = tile % 512 * 16;
+        layers[layer].mixer[stage][tile * 32 + lane] = first == 256
+            ? fragment_at<8192, 4>(connection.inject, column)
+            : fragment_at<8192, 16>(connection.mixer.down + first * 8192, column);
+        return;
+    }
     int projection = tile / ExpandedLayer::shared_tiles;
     tile %= ExpandedLayer::shared_tiles;
     Matrix matrix = model->layers[layer].shared[projection];
@@ -130,7 +145,8 @@ extern "C" __global__ void prepare_projections(const Model *model, ExpandedLayer
 extern "C" __global__ void verify_projections(const Model *model, const ExpandedLayer *layers, int *invalid) {
     int layer = blockIdx.y;
     int row = blockIdx.x;
-    Projection source;
+    Projection source = {};
+    const BF *original = nullptr;
     const uint4 *tiles;
     int columns;
     if (row < 12352) {
@@ -145,19 +161,32 @@ extern "C" __global__ void verify_projections(const Model *model, const Expanded
         source = {model->layers[layer].attention.projections[4], row};
         tiles = layers[layer].output;
         columns = 4096;
-    } else {
+    } else if (row < 17472) {
         row -= 14400;
         int projection = min(2, row / 512);
         row -= projection * 512;
         source = {model->layers[layer].shared[projection], row};
         tiles = layers[layer].shared[projection];
         columns = projection == 2 ? 512 : 2048;
+    } else {
+        row -= 17472;
+        int stage = row / 272;
+        row %= 272;
+        const Connection &connection = model->layers[layer].connection(stage);
+        columns = 8192;
+        original = row < 256 ? connection.mixer.down + row * columns
+                             : connection.inject + (row % 4) * columns;
+        tiles = layers[layer].mixer[stage];
     }
     const BF *expanded = reinterpret_cast<const BF *>(tiles);
     for (int column = threadIdx.x; column < columns; column += blockDim.x) {
-        int index = source.first * columns + column;
-        float scale = decode_scale(source.matrix.scales[index / 32]);
-        float value = decode_fp8(source.matrix.data[index]) * scale;
+        float value;
+        if (original) {
+            value = float(original[column]);
+        } else {
+            int index = source.first * columns + column;
+            value = decode_fp8(source.matrix.data[index]) * decode_scale(source.matrix.scales[index / 32]);
+        }
         int tile = (row / 16) * (columns / 16) + column / 16;
         int lane = (row % 8) * 4 + (column % 8) / 2;
         int element = ((row % 16) / 8) * 2 + ((column % 16) / 8) * 4 + column % 2;

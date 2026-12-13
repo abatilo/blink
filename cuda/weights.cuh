@@ -54,6 +54,10 @@ struct Layer {
     const BF *shared_gate;
     Matrix shared[3];
     ExpertMatrix experts[256][3];
+
+    __device__ const Connection &connection(int stage) const {
+        return stage == 0 ? attention_input : expert_input;
+    }
 };
 
 struct Model {

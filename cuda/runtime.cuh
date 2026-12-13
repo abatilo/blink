@@ -66,9 +66,11 @@ struct ExpandedLayer {
     static constexpr int input_tiles = (12352 / 16) * (2048 / 16);
     static constexpr int output_tiles = (2048 / 16) * (4096 / 16);
     static constexpr int shared_tiles = (512 / 16) * (2048 / 16);
+    static constexpr int mixer_tiles = (272 / 16) * (8192 / 16);
     uint4 input[input_tiles * 32];
     uint4 output[output_tiles * 32];
     uint4 shared[3][shared_tiles * 32];
+    uint4 mixer[2][mixer_tiles * 32];
 };
 
 struct Run {
@@ -96,11 +98,8 @@ struct Run {
     __device__ BF *index_key(int position) const {
         return at(position).index[position % 32];
     }
-    __device__ const Connection &connection() const {
-        return stage == 0 ? block().attention_input : block().expert_input;
-    }
     __device__ const Mixer &mixer() const {
-        return stage == 2 ? model->output : connection().mixer;
+        return stage == 2 ? model->output : block().connection(stage).mixer;
     }
 };
 

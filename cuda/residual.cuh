@@ -24,9 +24,9 @@ extern "C" __global__ void mix_down(Run run) {
         return;
     }
     const BF *input = run.rows[tile.source(run.count)].normalized;
-    Accumulator result = injection
-        ? multiply_dense<8192, 4>(run.connection().inject, input)
-        : multiply_dense<8192>(run.mixer().down + tile.first * 8192, input);
+    Accumulator result = run.stage == 2
+        ? multiply_dense<8192>(run.mixer().down + tile.first * 8192, input)
+        : multiply_dense<8192>(run.expanded[run.layer].mixer[run.stage] + tile.first * (8192 / 8), input);
     #pragma unroll
     for (int index = 0; index < 4; ++index) {
         int token = tile.destination(index);

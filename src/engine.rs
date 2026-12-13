@@ -147,7 +147,7 @@ fn expand_weights(device: &Device, weights: &Weights, layer_size: usize) -> Resu
     let verify = device.module.load_function("verify_projections")?;
     let mut invalid = device.stream.alloc_zeros::<i32>(1)?;
     let config = LaunchConfig {
-        grid_dim: (12352 + 2048 + 2 * 512 + 2048, 40, 1),
+        grid_dim: (12352 + 2048 + 2 * 512 + 2048 + 2 * 272, 40, 1),
         ..config
     };
     unsafe {
