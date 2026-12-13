@@ -50,6 +50,11 @@ individually for comparison. Append `--file` to the command to use the file
 control. The default path downloads the selected ranges into pinned host
 buffers and copies them to the GPU.
 
+Add `"profile": true` to one prediction to record elapsed milliseconds
+per CUDA kernel. Blink reports totals for the prompt and for subsequent
+decode steps separately on standard error. Run again without profiling
+to measure latency because CUDA timing events add overhead.
+
 The reference for layer order, normalization and cache behavior is the
 [Transformers implementation](https://github.com/huggingface/transformers/blob/2f1c5dc47ad0f1e3f3456cd6925f070258a54f0b/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py).
 Blink reads the low-precision weights in place and uses BF16 activations

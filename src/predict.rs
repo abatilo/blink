@@ -12,6 +12,8 @@ struct Prompt {
     ids: Vec<u32>,
     max_tokens: usize,
     chunk: Option<usize>,
+    #[serde(default)]
+    profile: bool,
 }
 
 pub fn run(options: &[String]) -> Result<()> {
@@ -24,10 +26,15 @@ pub fn run(options: &[String]) -> Result<()> {
                 && prompt.ids.len() <= WINDOW - prompt.max_tokens,
             "invalid token budget"
         );
+        engine.profile = prompt.profile.then(engine::Profile::default);
         let start = Instant::now();
         engine.reset()?;
         let mut scores = engine.append(&prompt.ids, prompt.chunk.unwrap_or(CHUNK))?;
         let prefill = start.elapsed().as_secs_f64();
+        let prefill_ms = engine
+            .profile
+            .as_mut()
+            .map(|profile| std::mem::take(&mut profile.milliseconds));
         let mut ids = Vec::new();
         let mut first = Vec::new();
         for step in 0..prompt.max_tokens {
@@ -46,6 +53,12 @@ pub fn run(options: &[String]) -> Result<()> {
             scores = engine.append(&[next], 1)?;
         }
         let elapsed = start.elapsed().as_secs_f64();
+        if let Some(profile) = engine.profile.take() {
+            eprintln!(
+                "{}",
+                json!({"prefill_ms":prefill_ms, "decode_ms":profile.milliseconds})
+            );
+        }
         println!(
             "{}",
             json!({"prompt":prompt.ids.len(),"prefill":prefill,"elapsed":elapsed,"ids":ids,"top":first})

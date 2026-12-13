@@ -2,8 +2,10 @@ use crate::gpu::Device;
 use crate::loader::{self, Weights};
 use crate::plan::Settings;
 use anyhow::{Context, Result, ensure};
-use cudarc::driver::{CudaFunction, CudaSlice, DevicePtr, DeviceRepr, LaunchConfig, PushKernelArg};
-use std::collections::HashMap;
+use cudarc::driver::{
+    CudaEvent, CudaFunction, CudaSlice, DevicePtr, DeviceRepr, LaunchConfig, PushKernelArg, sys,
+};
+use std::collections::{BTreeMap, HashMap};
 
 pub const VOCABULARY: usize = 248320;
 pub const WINDOW: usize = 131072;
@@ -30,6 +32,21 @@ struct Run {
 const _: () = assert!(size_of::<Run>() == 80);
 unsafe impl DeviceRepr for Run {}
 
+#[derive(Default)]
+pub struct Profile {
+    events: Vec<(&'static str, CudaEvent, CudaEvent)>,
+    pub milliseconds: BTreeMap<&'static str, f32>,
+}
+
+impl Profile {
+    fn collect(&mut self) -> Result<()> {
+        for (kernel, start, end) in self.events.drain(..) {
+            *self.milliseconds.entry(kernel).or_default() += start.elapsed_ms(&end)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct Engine {
     device: Device,
     weights: Weights,
@@ -40,6 +57,7 @@ pub struct Engine {
     logits: CudaSlice<f32>,
     importance: CudaSlice<f32>,
     kernels: HashMap<&'static str, CudaFunction>,
+    pub profile: Option<Profile>,
     count: usize,
 }
 
@@ -103,6 +121,7 @@ impl Engine {
             logits,
             importance,
             kernels: HashMap::new(),
+            profile: None,
             count: 0,
         })
     }
@@ -127,6 +146,12 @@ impl Engine {
             block_dim: (threads, 1, 1),
             shared_mem_bytes: 0,
         };
+        let event = || {
+            self.device
+                .stream
+                .record_event(Some(sys::CUevent_flags::CU_EVENT_DEFAULT))
+        };
+        let start = self.profile.as_ref().map(|_| event()).transpose()?;
         unsafe {
             self.device
                 .stream
@@ -135,6 +160,9 @@ impl Engine {
                 .launch(config)
                 .context(name)?
         };
+        if let (Some(profile), Some(start)) = (&mut self.profile, start) {
+            profile.events.push((name, start, event()?));
+        }
         Ok(())
     }
 
@@ -207,6 +235,9 @@ impl Engine {
             self.launch("vocabulary", run, VOCABULARY as u32 / 8, 256)?;
         }
         self.device.stream.synchronize()?;
+        if let Some(profile) = &mut self.profile {
+            profile.collect()?;
+        }
         self.count += count;
         Ok(())
     }
