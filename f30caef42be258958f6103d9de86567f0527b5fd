@@ -1,0 +1,20 @@
+## Intent & Decisions
+Keep decoding responsive while reducing the bandwidth and memory latency of sparse attention during long prompts. Each block visits the same indices in the same order as before.
+
+## Actions & Verification
+Timing used a temporary CUDA microbenchmark on a single RTX PRO 6000. The baseline and twelve variants agreed on every BF16 probability in six synthetic layouts at 185, 2052, 8192, 131072, 1048576 and 1048575 tokens. The benchmark used the same replacement max reduction in each variant. The production code keeps CUB. The SM120a build, formatting, Clippy and 27 Rust tests passed.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Tested one, two or four heads per block, global or shared query reads and unroll factors of eight and 32. With 1024 queries at 131072 and 1048576 positions, medians fell from 18.097 and 48.267 ms to 4.257 and 6.947 ms for four heads with shared queries and eight unrolled iterations. With eight queries at the selector boundary this increased time from 72 to 119 microseconds. One cached head took 60 microseconds there and 81 instead of 123 for a single query near the longest window. These are synthetic stage timings only.
+
+## Findings & Constraints
+Each set of eight heads uses a different key. Four adjacent heads stay within that set. A barrier prevents reuse of reduction storage or the shared denominator while the last warp is still reading it. The SM120 per-block static memory limit precludes caching all eight score arrays together.
+
+## Relevant Files & Commits
+98211e8 handles key reuse in the sparse selector. The next attention calculation reads those selected keys. The probabilities in cuda/runtime.cuh retain the padding required by attention_values.
+
+## Open Questions
+Check exact token agreement, top scores and whole-prompt timing on the CI build.
