@@ -51,10 +51,14 @@ fn error(status: StatusCode, message: &str) -> Response {
 }
 
 async fn completions(State(app): State<Arc<App>>, body: Bytes) -> Response {
-    let Some(session) = app.session.get().filter(|_| app.available()) else {
+    let lock = app
+        .session
+        .get()
+        .map(|session| session.clone().try_lock_owned());
+    let Some(lock) = lock.filter(|_| app.available()) else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "model unavailable");
     };
-    let Ok(session) = session.clone().try_lock_owned() else {
+    let Ok(session) = lock else {
         return error(StatusCode::TOO_MANY_REQUESTS, "generation already active");
     };
     let prepared = tokio::task::spawn_blocking(move || -> Result<_> {
