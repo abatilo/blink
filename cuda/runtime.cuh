@@ -192,17 +192,6 @@ __device__ float dot_bf(const BF *weights, const BF *input, int columns) {
     return sum_warp(value);
 }
 
-__device__ float dot_mx(Matrix weights, int row, int columns, const BF *input) {
-    const Byte *data = weights.data + row * columns;
-    const Byte *scales = weights.scales + row * (columns / 32);
-    float value = 0;
-    for (int index = threadIdx.x % 32; index < columns; index += 32) {
-        float weight = decode_fp8(data[index]) * decode_scale(scales[index / 32]);
-        value = fmaf(weight, float(input[index]), value);
-    }
-    return sum_warp(value);
-}
-
 __device__ float fp4_at(Matrix weights, int index) {
     Byte code = weights.data[index / 2];
     code = (index & 1) ? code >> 4 : code & 15;

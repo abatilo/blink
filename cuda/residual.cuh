@@ -84,11 +84,17 @@ extern "C" __global__ void inject(Run run) {
 }
 
 extern "C" __global__ void vocabulary(Run run) {
-    int id = warp_row();
-    int row = run.count - run.outputs + blockIdx.y;
-    float score = dot_mx(run.model->head, id, 2048, run.rows[row].input);
-    if (leader()) {
-        run.logits[blockIdx.y * 248320 + id] = rounded(score);
+    DenseTile tile;
+    int first = run.count - run.outputs;
+    const BF *input = run.rows[first + tile.source(run.outputs)].input;
+    Projection projection = {run.model->head, tile.first};
+    Accumulator scores = multiply_dense<2048>(&projection, input);
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int token = tile.destination(index);
+        if (token < run.outputs) {
+            run.logits[token * 248320 + tile.channel(index)] = rounded(scores.values[index]);
+        }
     }
 }
 

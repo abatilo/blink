@@ -238,7 +238,8 @@ impl Engine {
         }
         let tokens = match name {
             "recurrence" | "recurrent_history" | "phrase_history" | "group_experts" => 1,
-            "vocabulary" | "choose_token" => run.outputs,
+            "vocabulary" => run.outputs.div_ceil(8),
+            "choose_token" => run.outputs,
             "mix_down" | "mix_up" | "route_logits" | "phrase_project" | "project_input"
             | "project_output" | "shared_up" | "shared_down" => run.count.div_ceil(8),
             "expert_up" | "expert_down" => (8 * run.count).min(run.count + 224),
@@ -346,7 +347,7 @@ impl Engine {
         if outputs > 0 {
             run.stage = 2;
             self.mix(run)?;
-            self.launch("vocabulary", run, VOCABULARY as u32 / 8, 256)?;
+            self.launch("vocabulary", run, VOCABULARY as u32 / 64, 128)?;
             self.launch("choose_token", run, 1, 512)?;
         }
         self.device.stream.synchronize()?;

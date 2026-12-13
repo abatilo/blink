@@ -212,6 +212,12 @@ __device__ uint4 fragment_at(const uint4 *weights, int column) {
     return weights[2 * column + threadIdx.x % 32];
 }
 
+template<int Columns, int Rows>
+__device__ uint4 fragment_at(const Projection *projection, int column) {
+    static_assert(Rows == 16);
+    return expand_fragment<Columns>(projection->matrix, projection->first, column);
+}
+
 __device__ void accumulate(Accumulator &product, uint4 fragment, const BF *input) {
     asm volatile(
         "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
