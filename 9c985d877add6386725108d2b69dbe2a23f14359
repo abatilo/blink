@@ -1,0 +1,20 @@
+## Intent & Decisions
+Match the actual independent benchmark math while keeping one causal order from first token to full context.
+
+## Actions & Verification
+Verified the SM120a build, formatter, Clippy and 27 Rust tests. On a separate RTX PRO 6000, profiled the evaluator. In two synthetic tests of 160,000 outputs, four contiguous partials removed 690 BF16 differences and six interleaved partials removed 149. For a million eight-way softmax inputs, tree addition followed by division removed all 59 BF16 differences. On four attention heads the leading half tile removed 74 differences across 1,024,000 outputs. An aligned diagnostic with emulated operations matched the first history through 40 layers. Full CI image retest pending.
+
+## Errors & Mistakes
+My first trace packed independent tensors into one unaligned buffer. That changed the algorithm for the one-column projection. Restoring separate aligned allocations restored the original prediction digest. The first template also left an unreachable loop warning for one partition. The branches are now exclusive.
+
+## Attempts & Outcomes
+On 7ecf8cf, the original evaluator repeated across two fresh guests and the engine reproduced 8,650 of 10,000 positions. All selected expert IDs agreed when isolated on the first history. Differences accumulated at recurrent normalization, injection, shared gates, value projection and router normalization.
+
+## Findings & Constraints
+PyTorch split the 8192-column inject product into four 2048-column partitions and the shared gate into six partitions of interleaved 64-column stripes. Accumulate partials sequentially in FP32. With 1000 reference positions the first group contains eight keys. Use one fixed leading half tile for every prefix including decode, independent of later tokens. The last padded tile fits 2064 values.
+
+## Relevant Files & Commits
+8e91dde fixes strided query normalization. 3039e68 packs the mixer rows. validation/reference.py and validation/positions.py define the unchanged reference and histories.
+
+## Open Questions
+Verify the published image on all fixed histories before accepting it.
