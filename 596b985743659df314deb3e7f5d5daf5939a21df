@@ -1,0 +1,20 @@
+## Intent & Decisions
+Benchmark fresh transfers against both file paths requested in the plan. Preserve the default of downloading straight into the pinned upload buffers.
+
+## Actions & Verification
+Rust formatting, Clippy and all 21 tests passed. Ruff verified the client. Checked help output and confirmed the client and loader reject conflicting modes. Verified GitHub marked all three optional reference dependency alerts fixed at e25ee99. Closed the diagnostic sandbox after two reference passes on the patched lock.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The two versions of the reference agreed on 8,625 of 10,000 positions. The first history alone agreed with its batched PyTorch 2.15 result on 875 of 1,000 positions. Each reference configuration repeated exactly.
+
+## Findings & Constraints
+Both file modes use an unlinked file on the sandbox scratch filesystem. The sync control adds a single sync_all after all range writers finish. Neither mode implies a cold filesystem page cache.
+
+## Relevant Files & Commits
+89693e2 corrects pinned buffer reuse. c39ed33 limits synchronization to the copy using each buffer. 7f403c4 provides the private client.
+
+## Open Questions
+Measure the penalty of explicit synchronization and compare against ordinary file staging on the same artifact.
