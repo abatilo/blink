@@ -1,4 +1,5 @@
 import argparse
+import ast
 import gzip
 import hashlib
 import json
@@ -6,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 HUMAN_EVAL = "b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef"
+MBPP = "ca95deaa9a01ef0a6f439f88bcf0dd3db3563d22f22aad6cae04ebb9a8d8c8e9"
 FUNCTIONS = (
     ("read_file", "Read a package file.", "path", "string"),
     ("lookup_symbol", "Look up a symbol definition.", "name", "string"),
@@ -92,16 +94,66 @@ def tool_case(index: int) -> tuple[dict, dict, dict, str]:
     return question, follow_up, call, result
 
 
-def batches(tasks: list[dict]) -> list[tuple[list[dict], range]]:
+def mbpp(directory: Path) -> list[dict]:
+    data = verified(directory / "sanitized-mbpp.json", MBPP)
+    tasks = []
+    for row in sorted(json.loads(data), key=lambda item: item["task_id"]):
+        number = row["task_id"]
+        if not 11 <= number <= 510 or number == 123:
+            continue
+        identifier = f"MBPP/{number}"
+        tests = "\n".join(row["test_list"])
+        imports = "\n".join(row["test_imports"])
+        names = {
+            node.id
+            for node in ast.walk(ast.parse(tests, identifier))
+            if isinstance(node, ast.Name)
+        }
+        (entry,) = [
+            node
+            for node in ast.parse(row["code"], identifier).body
+            if isinstance(node, ast.FunctionDef) and node.name in names
+        ]
+        signature = f"def {entry.name}({ast.unparse(entry.args)}):"
+        tasks.append(
+            {
+                "task_id": identifier,
+                "prompt": f"{signature}\n    {row['prompt'].strip()!r}\n",
+                "entry_point": entry.name,
+                "canonical_solution": row["code"],
+                "test": f"{imports}\n{tests}\n\ndef check(candidate):\n    assert callable(candidate)\n",
+            }
+        )
+    if len(tasks) != 256:
+        raise ValueError("unexpected number of MBPP tasks")
+    return tasks
+
+
+def parse_suite(parser: argparse.ArgumentParser) -> argparse.Namespace:
+    group = parser.add_mutually_exclusive_group()
+    parser.set_defaults(suite="primary")
+    for suite in ("expanded", "mbpp"):
+        group.add_argument(
+            "--" + suite, dest="suite", action="store_const", const=suite
+        )
+    return parser.parse_args()
+
+
+def batches(directory: Path, suite: str) -> list[tuple[list[dict], range]]:
+    if suite == "mbpp":
+        return [(mbpp(directory), range(0))]
+    if suite not in ("primary", "expanded"):
+        raise ValueError("unknown evaluation suite")
+    tasks = problems(directory, expanded=suite == "expanded")
     result = [(tasks[:100], range(100))]
     if len(tasks) > 100:
         result.append((tasks[100:], range(100, 200)))
     return result
 
 
-def chats(tasks: list[dict]) -> list[tuple[dict, int]]:
+def chats(cases: list[tuple[list[dict], range]]) -> list[tuple[dict, int]]:
     prompts = []
-    for coding, tools in batches(tasks):
+    for coding, tools in cases:
         for task in coding:
             instruction = (
                 "Complete this Python function. Return one Python code block with the full "
@@ -124,8 +176,8 @@ def blink(binary: Path, command: str, inputs: list[dict]) -> list[dict]:
     return results
 
 
-def inputs(binary: Path, directory: Path, expanded: bool = False) -> bytes:
-    prompts = chats(problems(directory, expanded))
+def inputs(binary: Path, directory: Path, suite: str) -> bytes:
+    prompts = chats(batches(directory, suite))
     encoded = blink(binary, "encode", [chat for chat, _ in prompts])
     records = []
     for prompt, (_, budget) in zip(encoded, prompts, strict=True):
@@ -139,14 +191,13 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--expanded", action="store_true")
-    arguments = parser.parse_args()
-    payload = inputs(arguments.binary, arguments.directory, arguments.expanded)
-    expected = (
-        "b8197a27a4e8c6a62f2740bb334164f8c9e463ca0c3a75cb2a1c04e2e0831501"
-        if arguments.expanded
-        else "13f4145a13458cf3966abbe6906d4cab6117e87e0545e9b34a8670c305138d0c"
-    )
+    arguments = parse_suite(parser)
+    payload = inputs(arguments.binary, arguments.directory, arguments.suite)
+    expected = {
+        "primary": "13f4145a13458cf3966abbe6906d4cab6117e87e0545e9b34a8670c305138d0c",
+        "expanded": "b8197a27a4e8c6a62f2740bb334164f8c9e463ca0c3a75cb2a1c04e2e0831501",
+        "mbpp": "2d1d534993d6f6761c3746c4247405d84ab3adac28ee06f32b4019ad0b26471b",
+    }[arguments.suite]
     if hashlib.sha256(payload).hexdigest() != expected:
         raise ValueError("prompt IDs or output budgets differ from the fixed histories")
     arguments.output.write_bytes(payload)

@@ -3,7 +3,7 @@ import json
 import random
 from pathlib import Path
 
-from fixtures import batches, blink, chats, problems, tool_case
+from fixtures import batches, blink, chats, parse_suite, tool_case
 from grader import Grader
 
 
@@ -19,9 +19,9 @@ def valid_call(completion: dict, expected: dict) -> bool:
 
 
 def score(
-    binary: Path, directory: Path, responses: Path, expanded: bool = False
+    binary: Path, directory: Path, responses: Path, suite: str
 ) -> dict[str, dict[str, bool]]:
-    cases = problems(directory, expanded)
+    cases = batches(directory, suite)
     prompts = chats(cases)
     inputs = []
     for line, (chat, limit) in zip(
@@ -39,7 +39,7 @@ def score(
     calls = {}
     answers = {}
     tools = {}
-    for tasks, indices in batches(cases):
+    for tasks, indices in cases:
         for case in tasks:
             result = next(completions)
             coding[case["task_id"]] = result.get(
@@ -56,12 +56,14 @@ def score(
                 and second["text"].strip() == answer
             )
             tools[key] = calls[key] and answers[key]
+    if not tools:
+        return {"coding": coding}
     return {"coding": coding, "tools": tools, "calls": calls, "answers": answers}
 
 
 def paired(candidate: dict[str, bool], reference: dict[str, bool]) -> dict:
     count = len(reference)
-    if candidate.keys() != reference.keys() or count not in (100, 164, 200):
+    if candidate.keys() != reference.keys() or count not in (100, 164, 200, 256):
         raise ValueError("paired benchmark requires the same complete set of task IDs")
     differences = [candidate[key] - reference[key] for key in candidate]
     generator = random.Random(20261213)
@@ -91,16 +93,15 @@ def main() -> None:
     parser.add_argument("directory", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("reference", type=Path, nargs="?")
-    parser.add_argument("--expanded", action="store_true")
-    arguments = parser.parse_args()
+    arguments = parse_suite(parser)
     candidate = score(
-        arguments.binary, arguments.directory, arguments.candidate, arguments.expanded
+        arguments.binary, arguments.directory, arguments.candidate, arguments.suite
     )
     if not arguments.reference:
         print(json.dumps(candidate))
         return
     reference = score(
-        arguments.binary, arguments.directory, arguments.reference, arguments.expanded
+        arguments.binary, arguments.directory, arguments.reference, arguments.suite
     )
     print(
         json.dumps(

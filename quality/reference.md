@@ -22,8 +22,7 @@ Blink on the same weights, use the [NVFP4 comparison](../validation).
 4. Generate the response file from the verified prompt IDs. Keep the
    model's tokenizer disabled. The input already includes all chat
    delimiters. Explicit stop IDs preserve terminal tokens in the output.
-   Use different paths for the primary and expanded responses when
-   running both.
+   Keep the primary, expanded and MBPP responses in separate files.
 
 ```sh
 cat > "$work/reference.py" <<'PY'
@@ -37,8 +36,8 @@ from vllm import LLM, SamplingParams
 def main() -> None:
     model, prompts, output = sys.argv[1:]
     rows = [json.loads(line) for line in Path(prompts).read_bytes().splitlines()]
-    if len(rows) not in (300, 564):
-        raise ValueError("expected the primary or expanded histories")
+    if len(rows) not in (256, 300, 564):
+        raise ValueError("expected the MBPP, primary or expanded histories")
     engine = LLM(
         model=model,
         skip_tokenizer_init=True,

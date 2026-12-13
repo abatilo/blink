@@ -59,7 +59,7 @@ uv run --locked --project quality quality/evaluate.py target/debug/blink "$work"
 
 Omit the reference path for per-task pass flags. With both files the
 report gives pass counts, disagreement IDs and a 95% percentile interval
-for the difference in percentage points. It resamples 100 paired tasks
+for the difference in percentage points. It resamples each set of paired tasks
 20,000 times with a fixed seed. These intervals describe variation across
 the supplied tasks. A low number of disagreements and repeated tool
 templates limit their use for predicting results on new tasks. A
@@ -81,3 +81,43 @@ budgets stay identical. The longest total budget becomes 1,227 tokens.
    files. Expect 164 paired coding tasks and 200 paired tool tasks.
 4. Report both sample sizes and both sets of results. A second look at
    the data makes the expanded interval descriptive.
+
+## Check a separate set of Python tasks
+
+The supplemental evaluation uses the hand-reviewed test split of
+[Mostly Basic Python Problems (MBPP)](https://github.com/google-research/google-research/blob/f82046ba5aabbbb427dbfd38a254d26bff08b533/mbpp/README.md).
+The authors assign task IDs 11 through 510 to testing. The pinned file includes
+257 of those IDs. Before generating replies we tested the published
+solutions in the same isolated interpreter. Task 123 exhausted the
+12 billion units of WebAssembly fuel. We excluded that task from both
+arms and kept the other 256. Keep these results separate from HumanEval.
+
+Each prompt gives the task description and the entry point signature.
+The generator parses the published solution to get the signature.
+The models receive no example tests or solution bodies. Each model has
+one greedy attempt with a 768-token budget. The largest prompt plus
+output budget is 885 tokens. These choices differ from the original
+few-shot evaluation.
+
+1. Set `work` to a new temporary directory. Copy `python-3.12.0.wasm` from the grader setup into that directory.
+2. Download the pinned dataset. Verify the grader and generate the prompts.
+
+```sh
+curl -fLsS https://raw.githubusercontent.com/google-research/google-research/f82046ba5aabbbb427dbfd38a254d26bff08b533/mbpp/sanitized-mbpp.json -o "$work/sanitized-mbpp.json"
+uv run --locked --project quality quality/test_grader.py "$work" --mbpp
+uv run --locked --project quality quality/fixtures.py target/debug/blink "$work" "$work/prompts.jsonl" --mbpp
+```
+
+Expect 256 passing canonical solutions and 260 rejected controls.
+Python can warn about backslash escapes in the upstream solutions
+for tasks 305 and 454. The fixture generator checks the digest of all
+256 encoded histories and their budgets.
+
+3. Use the new prompts with the same [reference](reference.md) and
+   `blink predict` commands. Keep the output files separate from the
+   primary and expanded runs.
+4. Score the two response files.
+
+```sh
+uv run --locked --project quality quality/evaluate.py target/debug/blink "$work" "$work/candidate.jsonl" "$work/reference.jsonl" --mbpp
+```

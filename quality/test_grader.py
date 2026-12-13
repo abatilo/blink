@@ -1,15 +1,17 @@
-import sys
+import argparse
 from pathlib import Path
 
-from fixtures import problems
+from fixtures import mbpp, problems
 from grader import Grader
 
 
-def check(directory: Path) -> None:
+def check(directory: Path, reviewed: bool) -> None:
     grader = Grader(directory)
-    tasks = problems(directory, expanded=True)
+    tasks = mbpp(directory) if reviewed else problems(directory, expanded=True)
     for problem in tasks:
-        answer = problem["prompt"] + problem["canonical_solution"]
+        answer = problem["canonical_solution"]
+        if not reviewed:
+            answer = problem["prompt"] + answer
         assert grader.passed(problem, "```python\n" + answer + "\n```"), problem[
             "task_id"
         ]
@@ -22,8 +24,14 @@ def check(directory: Path) -> None:
         "data = bytearray(256 << 20)",
     ):
         assert not grader.passed(tasks[0], code)
-    print("All 164 canonical solutions passed and all 168 negative controls failed.")
+    print(
+        f"All {len(tasks)} canonical solutions passed and all {len(tasks) + 4} negative controls failed."
+    )
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--mbpp", action="store_true")
+    arguments = parser.parse_args()
+    check(arguments.directory, arguments.mbpp)
