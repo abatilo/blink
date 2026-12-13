@@ -1,0 +1,20 @@
+## Intent & Decisions
+Reduce the cost of scoring long contexts and match the column order of the Qwen4 index calculation.
+
+## Actions & Verification
+Compiled for SM120a with no register spills. The index kernel uses 64 registers and 16,512 bytes of shared memory per block. Formatting, Clippy and 27 Rust tests passed. On 7ecf8cf the original scores selected all 18,944 expected group IDs in a seeded PyTorch comparison including the end of a one-million-token window. Also checked ties and low margins. Repeat on this build before drawing a performance conclusion.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The previous kernel needed 70.33 ms to score 1,024 queries against the final groups of a 1,048,576 token sequence at a single layer. The GPU read the same key separately for each query. The corresponding 131,072-token case took 11.75 ms.
+
+## Findings & Constraints
+Each warp loads one stripe of keys and queries. A column of padding prevents shared-memory bank conflicts when loading a transposed key tile. Read valid data for excess lanes, but mask each write to its own causal boundary. The selector still breaks ties in favor of lower group IDs.
+
+## Relevant Files & Commits
+7ecf8cf established the FP32 attention calculation. The indexer in Transformers at 2f1c5dc uses four FP32 dot products followed by positive parts, summation and scaling.
+
+## Open Questions
+Measure selected groups, partial tiles, single-token decoding and prompt duration with the new grid.
