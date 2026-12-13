@@ -1,0 +1,20 @@
+## Intent & Decisions
+Enable authenticated command execution in a running non-root sandbox.
+
+## Actions & Verification
+Reproduced the remote failure with 17ecc3d after the container started. Verified termination. Actionlint and Hadolint pass.
+
+## Errors & Mistakes
+The initial check assumed a shell-less base would work. The sandbox returned “the file sh was not found” before invoking Blink.
+
+## Attempts & Outcomes
+None
+
+## Findings & Constraints
+The pinned base adds BusyBox to PATH. The image still avoids compiler tools and package managers.
+
+## Relevant Files & Commits
+17ecc3d added the GPU check. The launch failure occurred before CUDA initialization.
+
+## Open Questions
+Repeat the same version and CUDA checks using the CI snapshot.
