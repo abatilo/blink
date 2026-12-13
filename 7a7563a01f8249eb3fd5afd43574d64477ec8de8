@@ -1,0 +1,20 @@
+## Intent & Decisions
+Evaluate offline completions under the same rules as a streaming chat, with no live tool execution.
+
+## Actions & Verification
+The formatter and Clippy passed. All 23 Rust tests passed. Replayed a generated tool response and verified one call, two complete calls, a missing stop, a truncated call and tokens after stop.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The initial raw token comparisons could not distinguish correct tool execution requests from incomplete model output.
+
+## Findings & Constraints
+Replay the same parser locally so a malformed or truncated function request cannot score as a successful call. Decode holds no CUDA state.
+
+## Relevant Files & Commits
+7f403c4 introduced the native execution path. The chat parser in src/chat.rs determines response framing.
+
+## Open Questions
+The number of correct solutions on the paired coding and tools evaluation is still unknown.
