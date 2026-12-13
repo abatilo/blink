@@ -290,6 +290,34 @@ mod tests {
     }
 
     #[test]
+    fn simultaneous_results_follow_call_order_and_cannot_repeat() {
+        let tokenizer = Tokenizer::new().unwrap();
+        let mut messages = vec![
+            serde_json::json!({"role":"user", "content":"Read both files."}),
+            serde_json::json!({"role":"assistant", "tool_calls":[
+                {"id":"one","type":"function","function":{"name":"read_file","arguments":r#"{"path":"a"}"#}},
+                {"id":"two","type":"function","function":{"name":"read_file","arguments":r#"{"path":"b"}"#}}
+            ]}),
+            serde_json::json!({"role":"tool","tool_call_id":"one","content":"first answer"}),
+            serde_json::json!({"role":"tool","tool_call_id":"two","content":"second answer"}),
+        ];
+        let encode = |messages: &[Value]| {
+            let chat: Chat =
+                serde_json::from_value(serde_json::json!({"messages": messages})).unwrap();
+            tokenizer.encode(&chat)
+        };
+        let ordered = encode(&messages).unwrap();
+        let text = String::from_utf8(tokenizer.bytes(&ordered).unwrap()).unwrap();
+        assert!(text.find("first answer").unwrap() < text.find("second answer").unwrap());
+        messages.swap(2, 3);
+        assert_eq!(ordered, encode(&messages).unwrap());
+        messages[2] = messages[3].clone();
+        assert!(encode(&messages).is_err());
+        messages.pop();
+        assert!(encode(&messages).is_err());
+    }
+
+    #[test]
     fn tool_ids_must_be_unique_across_assistant_turns() {
         let tokenizer = Tokenizer::new().unwrap();
         let fixture = include_str!("../model/chat.jsonl").lines().last().unwrap();

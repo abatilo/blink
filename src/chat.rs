@@ -283,39 +283,59 @@ mod tests {
     }
 
     #[test]
-    fn tool_arguments_stream_without_splitting_utf8() {
+    fn streamed_calls_keep_unique_ids_and_complete_utf8_arguments() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let (sender, mut receiver) = tokio::sync::mpsc::channel(8);
-        let arguments = json!({"path":"🪻".repeat(40)}).to_string();
-        let call = Invocation {
-            name: "read_file".into(),
-            arguments: arguments.clone(),
-        };
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(12);
+        let expected = [
+            json!({"path":"🪻".repeat(40)}).to_string(),
+            json!({"path":r#"a "quoted" filename\with\slashes"#}).to_string(),
+        ];
+        let arguments = expected.clone();
         runtime.block_on(async move {
             tokio::task::spawn_blocking(move || {
                 let stream = Stream::new(sender).unwrap();
-                stream.call(0, call).unwrap();
+                for (index, arguments) in arguments.into_iter().enumerate() {
+                    let call = Invocation {
+                        name: "read_file".into(),
+                        arguments,
+                    };
+                    stream.call(index, call).unwrap();
+                }
+                stream.chunk(json!({}), Some("tool_calls")).unwrap();
+                stream.send("[DONE]".into()).unwrap();
             })
             .await
             .unwrap();
         });
-        let mut data = String::new();
-        let mut parts = 0;
-        while let Ok(payload) = receiver.try_recv() {
-            let chunk: Value = serde_json::from_str(&payload).unwrap();
-            let call = &chunk["choices"][0]["delta"]["tool_calls"][0];
-            assert_eq!(call["index"], 0);
-            assert_eq!(call["id"].is_string(), parts == 0);
-            let part = call["function"]["arguments"].as_str().unwrap();
-            assert!(part.len() <= 64);
-            data.push_str(part);
-            parts += 1;
+        let mut identifiers = std::collections::HashSet::new();
+        for (index, arguments) in expected.iter().enumerate() {
+            let mut data = String::new();
+            let mut parts = 0;
+            while data.len() < arguments.len() {
+                let chunk: Value = serde_json::from_str(&receiver.try_recv().unwrap()).unwrap();
+                let call = &chunk["choices"][0]["delta"]["tool_calls"][0];
+                assert_eq!(call["index"], index);
+                if parts == 0 {
+                    assert!(identifiers.insert(call["id"].as_str().unwrap().to_owned()));
+                    assert_eq!(call["function"]["name"], "read_file");
+                } else {
+                    assert!(call.get("id").is_none());
+                    assert!(call["function"].get("name").is_none());
+                }
+                let part = call["function"]["arguments"].as_str().unwrap();
+                assert!(part.len() <= 64);
+                data.push_str(part);
+                parts += 1;
+            }
+            assert_eq!(data, *arguments);
         }
-        assert!(parts > 2);
-        assert_eq!(data, arguments);
+        let finish: Value = serde_json::from_str(&receiver.try_recv().unwrap()).unwrap();
+        assert_eq!(finish["choices"][0]["finish_reason"], "tool_calls");
+        assert_eq!(receiver.try_recv().unwrap(), "[DONE]");
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]

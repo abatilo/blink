@@ -16,6 +16,7 @@ Fern | build id 8783901 | verified
 Marigold | build id 3425496 | verified
 What is the build ID for LavenderCanary? Reply with the seven digits only."""
 COMMAND = "node tests/orchid.mjs"
+ERROR_CODE = "ERR_ORCHID_9341"
 CASES = Path(__file__).resolve().parent.parent / "model" / "chat.jsonl"
 
 
@@ -135,19 +136,27 @@ def probe(client: OpenAI, start: float, workload: str) -> dict:
     fixture = json.loads(CASES.read_text().splitlines()[3])
     messages = fixture["messages"]
     tools = fixture["tools"]
+    failure = workload == "tool-error"
+    if failure:
+        messages[0]["content"] += (
+            " If the file cannot be read, reply with only the error code from read_file."
+        )
     timing, reply = generate(client, messages, start, tools=tools, expect_call=True)
     messages.append(reply)
+    payload = (
+        {"error": {"code": ERROR_CODE}} if failure else {"scripts": {"test": COMMAND}}
+    )
     messages.append(
         {
             "role": "tool",
             "tool_call_id": reply["tool_calls"][0]["id"],
-            "content": json.dumps(
-                {"scripts": {"test": COMMAND}}, separators=(",", ":")
-            ),
+            "content": json.dumps(payload, separators=(",", ":")),
         }
     )
     followup, result = generate(client, messages, time.monotonic(), tools=tools)
-    if COMMAND not in result["content"] or followup.cached_tokens == 0:
+    answer = result["content"].strip()
+    valid = answer == ERROR_CODE if failure else COMMAND in answer
+    if not valid or followup.cached_tokens == 0:
         raise ValueError("incorrect continuation or missing prefix reuse")
     return {"tool": asdict(timing), "followup": asdict(followup)}
 
@@ -155,7 +164,7 @@ def probe(client: OpenAI, start: float, workload: str) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("digest")
-    parser.add_argument("workload", choices=["text", "tool"])
+    parser.add_argument("workload", choices=["text", "tool", "tool-error"])
     storage = parser.add_mutually_exclusive_group()
     storage.add_argument("--file", action="store_true")
     storage.add_argument("--sync-file", action="store_true")

@@ -30,21 +30,26 @@ deadline is 180 seconds and the sandbox lifetime is 15 minutes.
 1. Install [uv](https://docs.astral.sh/uv/).
 2. Configure `CWSANDBOX_API_KEY` on the controller using your approved credential provider.
 3. Set `DIGEST` to the `sha256:…` value from a successful workflow run.
-4. Run either command from the repository root.
+4. Run one of the following commands from the repository root.
 
 ```sh
 uv run --locked --project client client/probe.py "$DIGEST" text
 uv run --locked --project client client/probe.py "$DIGEST" tool
+uv run --locked --project client client/probe.py "$DIGEST" tool-error
 ```
 
 The text trial checks a seven-digit answer to a 128-token prompt. The tool
 trial validates the function name, file path and terminal event. It returns
-a synthetic file and checks the answer and prefix reuse. Each command
-prints the sandbox ID and terminal status on standard error. A successful
-trial prints timings and token counts as JSON on standard output. The
-follow-up timer starts when the client submits the tool result. Add
-`--file` to stage the weights in an unlinked temporary file. Use
-`--sync-file` to wait for the filesystem to flush the file before reading it.
+a synthetic file and checks the answer and prefix reuse. The `tool-error`
+trial returns a read error and checks the exact error code in the answer.
+The client rejects a stream that ends before the `[DONE]` event, even if
+it already received the usage report.
+
+Each command prints the sandbox ID and terminal status on standard
+error. A successful trial prints timings and token counts as JSON on
+standard output. The follow-up timer starts when the client submits the
+tool result. Add `--file` to stage weights in an unlinked temporary file.
+Use `--sync-file` to wait for the filesystem to flush the file before reading it.
 Both file modes need at least 34 GB of temporary space. The reported
 transfer time includes staging, any requested flush and the upload.
 
