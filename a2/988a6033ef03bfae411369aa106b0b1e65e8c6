@@ -1,0 +1,20 @@
+## Intent & Decisions
+Measure the time from asking for a fresh sandbox until visible text or a complete action. Compare the verified direct path with the fastest file control, including a follow-up after each call. Keep the measured binary and client fixed and publish only aggregate or anonymized diagnostics.
+
+## Actions & Verification
+Ran 30 pairs per workload on the published image, one sandbox at a time. Verified 120 distinct guests completed. All 120 streams and 60 tool continuations passed, with zero timeouts and zero range retries. Audited 4,010,594,614,560 total verified payload bytes, all timing sequences, the per-trial token counts, both medians and both 90th percentiles from the CSV. Reproduced the four confidence intervals with 20,000 paired draws. Checked 87 documentation links. Verified the anonymous image, 25 layers and the build revision.
+
+## Errors & Mistakes
+My first local report formatter called a function with two arguments instead of a pair of percentiles. I corrected the formatter and verified the public rows separately. No trial needed to be repeated.
+
+## Attempts & Outcomes
+The file arm used direct disk I/O and a flush. Median gains of 46.9 and 52.7 percent held in both orders. The file flush itself accounted for less than 0.01 seconds at the median. In five of the seven pairs where the direct path lost at the client, it was faster inside the sandbox.
+
+## Findings & Constraints
+The first GPU sample after serving cannot detect every transient peak. No upstream or image cache data was available. The 24 pairs on a matching runner label do not guarantee matching physical hosts. The paired order file had SHA-256 d97b647fb0965233e4342a3a0888a5ab58ec16341a360c85c6049844dc98a5a8. Coarse runner labels replace raw identifiers.
+
+## Relevant Files & Commits
+0208cb7 pins both loaders. 1112135 documents the file control screen. 548a9d8 checks relay exit before delivering the final marker. See client/probe.py for both usefulness checks and client/sandbox.py for cleanup.
+
+## Open Questions
+The 90th percentile text interval still allows a regression greater than five percent. This comparison does not establish an advantage over other servers.
