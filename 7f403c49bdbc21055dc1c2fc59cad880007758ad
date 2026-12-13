@@ -1,0 +1,20 @@
+## Intent & Decisions
+Provide a digest-only client for repeatable text and function-call benchmarks, preserving a private listener, hard lifetime and explicit teardown. Support a cancellation signal on the same execution stream.
+
+## Actions & Verification
+Exercised the client on 490b98a. A valid tool call arrived at 71.01 seconds from the sandbox request. The follow-up echoed the synthetic command and reused 210 of 236 tokens. The 128-token text case passed. Four invalid requests returned 400 and overlap returned 429. Confirmed termination. Ran the offline OpenAI transport harness, locked dependency resolution, Ruff, Clippy, formatting and 19 Rust tests.
+
+## Errors & Mistakes
+Cancelling the SDK operation alone left the sandbox process running. A fresh request kept receiving 429 for over twelve seconds. A local relay blocked on readiness ignored a cancel line before the fix and exited cleanly after the fix.
+
+## Attempts & Outcomes
+An earlier local loopback bridge worked. The in-process HTTP transport also worked, removes the external client listener and forwards only the request body. The client now sends cancel over stdin before it releases an unfinished operation.
+
+## Findings & Constraints
+A regular pipe closes immediately after sending a request, so EOF cannot indicate cancellation. A separate line containing cancel stops only this relay. Only dispatch the synthetic read after a validated complete tool_calls response. The CLI time limit covers both calls.
+
+## Relevant Files & Commits
+0739ff3 implements the streaming server. model/chat.jsonl contains the reference tool conversation. The lock selects cwsandbox 1.30.0 and openai 3.68.0.
+
+## Open Questions
+Verify remote disconnect and the next clean request with the revised relay in a CI image.
