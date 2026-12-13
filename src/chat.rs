@@ -210,7 +210,7 @@ impl Session {
             remaining = &remaining[CHUNK..];
         }
         stream.active()?;
-        let mut scores = self.engine.append(remaining, CHUNK).context(DeviceFault)?;
+        let mut id = self.engine.append(remaining, CHUNK).context(DeviceFault)?;
         let prefill = stream.started.elapsed().as_secs_f64();
         let mut output = Output::new();
         let mut generated = 0;
@@ -218,7 +218,6 @@ impl Session {
         let mut first = None;
         for step in 0..request.limit {
             stream.active()?;
-            let id = engine::greedy(&scores);
             generated += 1;
             if engine::stop(id) {
                 stopped = true;
@@ -233,7 +232,7 @@ impl Session {
             }
             if step + 1 < request.limit {
                 tokens.push(id);
-                scores = self.engine.append(&[id], 1).context(DeviceFault)?;
+                id = self.engine.append(&[id], 1).context(DeviceFault)?;
             }
         }
         let finish = output.finish(stopped)?;

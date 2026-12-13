@@ -63,8 +63,31 @@ extern "C" __global__ void inject(Run run) {
 
 extern "C" __global__ void vocabulary(Run run) {
     int id = warp_row();
-    float score = dot_mx(run.model->head, id, 2048, run.rows[run.count-1].input);
+    int row = run.count - run.outputs + blockIdx.y;
+    float score = dot_mx(run.model->head, id, 2048, run.rows[row].input);
     if (leader()) {
-        run.logits[id] = score;
+        run.logits[blockIdx.y * 248320 + id] = score;
+    }
+}
+
+extern "C" __global__ void choose_token(Run run) {
+    using Candidate = cub::KeyValuePair<int, float>;
+    using Reduce = cub::BlockReduce<Candidate, 512>;
+    __shared__ typename Reduce::TempStorage storage;
+    const float *scores = run.logits + blockIdx.y * 248320;
+    Candidate best(0, -CUDART_INF_F);
+    for (int index = threadIdx.x; index < 248320; index += 512) {
+        float score = scores[index];
+        if (!isfinite(score)) {
+            best = Candidate(-1, CUDART_INF_F);
+            break;
+        }
+        if (score > best.value) {
+            best = Candidate(index, score);
+        }
+    }
+    Candidate winner = Reduce(storage).Reduce(best, cub::ArgMax());
+    if (threadIdx.x == 0) {
+        run.predictions[blockIdx.y] = winner.key;
     }
 }

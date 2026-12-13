@@ -74,7 +74,8 @@ struct Run {
     int capacity;
     int layer;
     int stage;
-    int precision;
+    int outputs;
+    int *predictions;
 
     __device__ const Layer &block() const { return model->layers[layer]; }
     __device__ int recurrent() const { return layer - layer / 4; }
@@ -87,7 +88,7 @@ struct Run {
     }
 };
 
-static_assert(sizeof(Run) == 80);
+static_assert(sizeof(Run) == 88);
 extern "C" __global__ void workspace_sizes(unsigned long long *sizes) {
     sizes[0] = sizeof(Row);
     sizes[1] = sizeof(History);

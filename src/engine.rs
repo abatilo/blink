@@ -26,10 +26,11 @@ struct Run {
     capacity: u32,
     layer: u32,
     stage: u32,
-    precision: u32,
+    outputs: u32,
+    predictions: u64,
 }
 
-const _: () = assert!(size_of::<Run>() == 80);
+const _: () = assert!(size_of::<Run>() == 88);
 unsafe impl DeviceRepr for Run {}
 
 #[derive(Default)]
@@ -55,6 +56,7 @@ pub struct Engine {
     cache: CudaSlice<u8>,
     tokens: CudaSlice<u32>,
     logits: CudaSlice<f32>,
+    predictions: CudaSlice<u32>,
     importance: CudaSlice<f32>,
     kernels: HashMap<&'static str, CudaFunction>,
     pub profile: Option<Profile>,
@@ -103,6 +105,7 @@ impl Engine {
         let cache = stream.alloc_zeros(capacity * 10 * entry_size)?;
         let tokens = stream.alloc_zeros(capacity)?;
         let logits = stream.alloc_zeros(VOCABULARY)?;
+        let predictions = stream.alloc_zeros(CHUNK)?;
         let importance = stream.alloc_zeros(CHUNK * (capacity / 4))?;
         stream.synchronize()?;
         let (free, total) = device.context.mem_get_info()?;
@@ -119,6 +122,7 @@ impl Engine {
             cache,
             tokens,
             logits,
+            predictions,
             importance,
             kernels: HashMap::new(),
             profile: None,
@@ -138,8 +142,8 @@ impl Engine {
                 .insert(name, self.device.module.load_function(name).context(name)?);
         }
         let tokens = match name {
-            "recurrence" | "recurrent_history" | "phrase_history" | "vocabulary"
-            | "group_experts" => 1,
+            "recurrence" | "recurrent_history" | "phrase_history" | "group_experts" => 1,
+            "vocabulary" | "choose_token" => run.outputs,
             "expert_up" | "expert_down" => (8 * run.count).min(run.count + 224),
             _ => run.count,
         };
@@ -174,7 +178,8 @@ impl Engine {
         self.launch("mix_up", run, 256, 256)
     }
 
-    fn forward(&mut self, count: usize, last: bool) -> Result<()> {
+    fn forward(&mut self, count: usize, outputs: usize) -> Result<()> {
+        assert!(outputs <= count && outputs * VOCABULARY <= self.logits.len());
         let stream = &self.device.stream;
         let mut run = Run {
             model: self.weights.pointers.device_ptr(stream).0,
@@ -189,7 +194,8 @@ impl Engine {
             capacity: self.tokens.len() as u32,
             layer: 0,
             stage: 0,
-            precision: 0,
+            outputs: outputs as u32,
+            predictions: self.predictions.device_ptr(stream).0,
         };
         self.launch("embed", run, 32, 256)?;
         for layer in 0..40 {
@@ -238,10 +244,11 @@ impl Engine {
             self.launch("combine", run, 8, 256)?;
             self.launch("inject", run, 32, 256)?;
         }
-        if last {
+        if outputs > 0 {
             run.stage = 2;
             self.mix(run)?;
             self.launch("vocabulary", run, VOCABULARY as u32 / 8, 256)?;
+            self.launch("choose_token", run, 1, 512)?;
         }
         self.device.stream.synchronize()?;
         if let Some(profile) = &mut self.profile {
@@ -270,17 +277,52 @@ impl Engine {
     pub fn prefill_chunk(&mut self, tokens: &[u32]) -> Result<()> {
         ensure!(tokens.len() <= CHUNK, "chunk exceeds workspace");
         self.upload(tokens)?;
-        self.forward(tokens.len(), false)
+        self.forward(tokens.len(), 0)
     }
 
-    pub fn append(&mut self, tokens: &[u32], chunk: usize) -> Result<Vec<f32>> {
+    fn predictions(&self, length: usize) -> Result<Vec<u32>> {
+        let ids = self
+            .device
+            .stream
+            .clone_dtoh(&self.predictions.slice(..length))?;
+        self.device.stream.synchronize()?;
+        ensure!(
+            ids.iter().all(|&id| id < VOCABULARY as u32),
+            "nonfinite logits"
+        );
+        Ok(ids)
+    }
+
+    pub fn teacher(&mut self, tokens: &[u32]) -> Result<Vec<u32>> {
+        let max_rows = tokens.len().min(CHUNK);
+        if self.logits.len() < max_rows * VOCABULARY {
+            self.logits = self.device.stream.alloc_zeros(max_rows * VOCABULARY)?;
+        }
+        let end = self.upload(tokens)?;
+        let mut predictions = Vec::with_capacity(tokens.len());
+        while self.count < end {
+            let rows = (end - self.count).min(CHUNK);
+            self.forward(rows, rows)?;
+            predictions.extend(self.predictions(rows)?);
+        }
+        Ok(predictions)
+    }
+
+    pub fn append(&mut self, tokens: &[u32], chunk: usize) -> Result<u32> {
         ensure!((1..=CHUNK).contains(&chunk), "invalid chunk size");
         let end = self.upload(tokens)?;
         while self.count < end {
             let length = (end - self.count).min(chunk);
-            self.forward(length, self.count + length == end)?;
+            self.forward(length, usize::from(self.count + length == end))?;
         }
-        let scores = self.device.stream.clone_dtoh(&self.logits)?;
+        Ok(self.predictions(1)?[0])
+    }
+
+    pub fn scores(&self) -> Result<Vec<f32>> {
+        let scores = self
+            .device
+            .stream
+            .clone_dtoh(&self.logits.slice(..VOCABULARY))?;
         self.device.stream.synchronize()?;
         ensure!(
             scores.iter().all(|value| value.is_finite()),

@@ -26,6 +26,7 @@ fn main() -> Result<()> {
         }
         "serve" => server::run(options)?,
         "predict" => predict::run(options)?,
+        "score" => predict::score(options)?,
         "load" => {
             let settings = plan::Settings::parse(options)?;
             let (device, weights) = loader::load(settings)?;

@@ -50,6 +50,12 @@ individually for comparison. Append `--file` to the command to use the file
 control. The default path downloads the selected ranges into pinned host
 buffers and copies them to the GPU.
 
+Run `/blink score` to compare next-token predictions on fixed histories.
+Send one JSON array of token IDs per line. At position `i`, the result
+contains the greedy prediction after reading input IDs through `i`.
+The next step always consumes the supplied input. The model selects
+tokens on the GPU and copies just the chosen IDs back to the host.
+
 Add `"profile": true` to one prediction to record elapsed milliseconds
 per CUDA kernel. Blink reports totals for the prompt and for subsequent
 decode steps separately on standard error. Run again without profiling
