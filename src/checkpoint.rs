@@ -28,7 +28,11 @@ pub struct Shard {
 
 impl Checkpoint {
     pub fn pinned() -> Result<Self> {
-        let checkpoint: Self = serde_json::from_str(include_str!("../model/checkpoint.json"))?;
+        Self::parse(include_str!("../model/checkpoint.json"))
+    }
+
+    fn parse(data: &str) -> Result<Self> {
+        let checkpoint: Self = serde_json::from_str(data)?;
         let mut total = 0;
         for shard in &checkpoint.shards {
             let mut previous = shard.header_bytes;
@@ -135,6 +139,22 @@ mod tests {
                 .map(|[begin, end]| (end - begin).div_ceil(BLOCK))
                 .sum::<usize>(),
             2002
+        );
+    }
+
+    #[test]
+    fn duplicate_spans_fail_before_any_download() {
+        let mut checkpoint: serde_json::Value =
+            serde_json::from_str(include_str!("../model/checkpoint.json")).unwrap();
+        let spans = checkpoint["shards"][0]["spans"].as_array_mut().unwrap();
+        spans.push(spans[0].clone());
+        let result = Checkpoint::parse(&checkpoint.to_string());
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .to_string()
+                .starts_with("invalid span")
         );
     }
 

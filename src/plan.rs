@@ -74,9 +74,9 @@ pub struct Part {
 }
 
 impl Part {
-    pub fn hash(&self, block: usize) -> &'static [u8] {
-        let start = (self.first_block + block) * 32;
-        &HASHES[start..start + 32]
+    pub fn hashes(&self) -> &'static [[u8; 32]] {
+        let end = self.first_block + self.bytes.div_ceil(BLOCK);
+        &HASHES.as_chunks::<32>().0[self.first_block..end]
     }
 }
 
@@ -139,7 +139,7 @@ mod tests {
                 for offset in (0..part.bytes).step_by(BLOCK) {
                     let index = offset / BLOCK;
                     let block = &blocks[part.first_block + index];
-                    assert_eq!(block.hash(0), part.hash(index));
+                    assert_eq!(block.hashes()[0], part.hashes()[index]);
                     assert_eq!(block.shard, part.shard);
                     assert_eq!(block.source, part.source + offset);
                     assert_eq!(block.destination, part.destination + offset);

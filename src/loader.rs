@@ -54,7 +54,7 @@ impl Weights {
             let bytes = device.stream.clone_dtoh(&view)?;
             device.stream.synchronize()?;
             ensure!(
-                &Sha256::digest(&bytes)[..] == part.hash(0),
+                Sha256::digest(&bytes)[..] == part.hashes()[0],
                 "device hash mismatch at {}",
                 part.destination
             );
@@ -111,41 +111,64 @@ impl Upload<'_> {
         uploaded: &CudaEvent,
         reader: &mut dyn Read,
     ) -> Result<()> {
-        let mut hasher = Sha256::new();
-        for position in (0..part.bytes).step_by(self.slot) {
-            let length = self.slot.min(part.bytes - position);
-            let chunk = &mut buffer.as_mut_slice()?[..length];
-            reader.read_exact(chunk)?;
-            for (index, piece) in chunk.chunks(BLOCK).enumerate() {
-                let offset = position + index * BLOCK;
-                let end = offset + piece.len();
-                hasher.update(piece);
-                if end == part.bytes || end.is_multiple_of(BLOCK) {
-                    ensure!(
-                        &hasher.finalize_reset()[..] == part.hash(offset / BLOCK),
-                        "hash mismatch in shard {} at {}",
-                        part.shard + 1,
-                        part.source + offset
-                    );
+        let slot = &mut buffer.as_mut_slice()?[..self.slot];
+        read_part(
+            reader,
+            slot,
+            part.bytes,
+            part.hashes(),
+            |position, chunk| {
+                let begin = part.destination + position;
+                {
+                    let mut bytes = self.bytes.lock().unwrap();
+                    let mut destination = bytes.slice_mut(begin..begin + chunk.len());
+                    self.device.stream.memcpy_htod(chunk, &mut destination)?;
+                    // cudarc only records the pinned buffer event in multi-stream mode.
+                    if let Err(error) = uploaded.record(&self.device.stream) {
+                        self.device.stream.synchronize()?;
+                        return Err(error.into());
+                    }
                 }
-            }
-            let begin = part.destination + position;
-            {
-                let mut bytes = self.bytes.lock().unwrap();
-                let mut destination = bytes.slice_mut(begin..begin + length);
-                self.device
-                    .stream
-                    .memcpy_htod(&chunk[..], &mut destination)?;
-                // cudarc only records the pinned buffer event in multi-stream mode.
-                if let Err(error) = uploaded.record(&self.device.stream) {
-                    self.device.stream.synchronize()?;
-                    return Err(error.into());
-                }
-            }
-            uploaded.synchronize()?;
-        }
-        Ok(())
+                uploaded.synchronize()?;
+                Ok(())
+            },
+        )
+        .with_context(|| format!("shard {} range starting at {}", part.shard + 1, part.source))
     }
+}
+
+fn read_part(
+    reader: &mut dyn Read,
+    slot: &mut [u8],
+    bytes: usize,
+    hashes: &[[u8; 32]],
+    mut copy: impl FnMut(usize, &[u8]) -> Result<()>,
+) -> Result<()> {
+    ensure!(
+        bytes > 0 && hashes.len() == bytes.div_ceil(BLOCK),
+        "invalid block count"
+    );
+    ensure!(slot.len().is_power_of_two(), "invalid upload slot");
+    let mut hasher = Sha256::new();
+    for position in (0..bytes).step_by(slot.len()) {
+        let length = slot.len().min(bytes - position);
+        let chunk = &mut slot[..length];
+        reader.read_exact(chunk)?;
+        for (index, piece) in chunk.chunks(BLOCK).enumerate() {
+            let offset = position + index * BLOCK;
+            let end = offset + piece.len();
+            hasher.update(piece);
+            if end == bytes || end.is_multiple_of(BLOCK) {
+                let block = offset / BLOCK;
+                ensure!(
+                    hasher.finalize_reset()[..] == hashes[block],
+                    "hash mismatch in block {block}"
+                );
+            }
+        }
+        copy(position, chunk)?;
+    }
+    Ok(())
 }
 
 pub fn load(settings: Settings) -> Result<(Device, Weights)> {
@@ -255,5 +278,96 @@ impl Read for FileReader<'_> {
         let count = self.file.read_at(bytes, self.offset)?;
         self.offset += count as u64;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn out_of_order_ranges_and_partial_slots_restore_the_bytes() {
+        let mut source = vec![25; BLOCK + 15];
+        source[BLOCK..].fill(7);
+        let hashes: Vec<[u8; 32]> = source
+            .chunks(BLOCK)
+            .map(|chunk| Sha256::digest(chunk).into())
+            .collect();
+        for slot_size in [4 * MIB, BLOCK, 2 * BLOCK] {
+            let mut slot = vec![0; slot_size];
+            let mut output = vec![0; source.len()];
+            for (base, end, expected) in [
+                (BLOCK, source.len(), &hashes[1..]),
+                (0, BLOCK, &hashes[..1]),
+            ] {
+                read_part(
+                    &mut &source[base..end],
+                    &mut slot,
+                    end - base,
+                    expected,
+                    |position, chunk| {
+                        let offset = base + position;
+                        output[offset..offset + chunk.len()].copy_from_slice(chunk);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            }
+            assert_eq!(source, output);
+            let mut received = 0;
+            read_part(
+                &mut source.as_slice(),
+                &mut slot,
+                source.len(),
+                &hashes,
+                |position, chunk| {
+                    assert_eq!(position, received);
+                    assert_eq!(chunk, &source[position..position + chunk.len()]);
+                    received += chunk.len();
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(received, source.len());
+        }
+    }
+
+    #[test]
+    fn missing_corrupt_and_cancelled_uploads_never_finish() {
+        let bytes = b"verified-range";
+        let hash = Sha256::digest(bytes).into();
+        let mut slot = [0; 8];
+        for data in [
+            &bytes[..bytes.len() - 1],
+            b"verified-rangE",
+            b"Verified-range",
+        ] {
+            let mut calls = 0;
+            let result = read_part(&mut &data[..], &mut slot, bytes.len(), &[hash], |_, _| {
+                calls += 1;
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert_eq!(calls, 1);
+        }
+        let bad_digest = read_part(
+            &mut &bytes[..],
+            &mut slot,
+            bytes.len(),
+            &[[0; 32]],
+            |_, _| Ok(()),
+        );
+        assert!(
+            bad_digest
+                .unwrap_err()
+                .to_string()
+                .contains("hash mismatch")
+        );
+        let mut input = &bytes[..];
+        let result = read_part(&mut input, &mut slot, bytes.len(), &[hash], |_, _| {
+            anyhow::bail!("cancelled")
+        });
+        assert_eq!(result.unwrap_err().to_string(), "cancelled");
+        assert_eq!(input, &bytes[8..]);
     }
 }
