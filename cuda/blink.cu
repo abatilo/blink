@@ -38,3 +38,9 @@ extern "C" __global__ void check_weights(const Model *model, int *invalid) {
         }
     }
 }
+
+#include "residual.cuh"
+#include "experts.cuh"
+#include "recurrent.cuh"
+#include "phrase.cuh"
+#include "attention.cuh"

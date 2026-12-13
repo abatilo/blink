@@ -1,0 +1,55 @@
+use crate::engine::{self, CHUNK, Engine, WINDOW};
+use crate::plan::Settings;
+use anyhow::{Result, ensure};
+use serde::Deserialize;
+use serde_json::json;
+use std::io::{self, BufRead};
+use std::time::Instant;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prompt {
+    ids: Vec<u32>,
+    max_tokens: usize,
+    chunk: Option<usize>,
+}
+
+pub fn run(options: &[String]) -> Result<()> {
+    let mut engine = Engine::new(Settings::parse(options)?, WINDOW)?;
+    for line in io::stdin().lock().lines() {
+        let prompt: Prompt = serde_json::from_str(&line?)?;
+        ensure!(
+            prompt.max_tokens > 0
+                && prompt.max_tokens <= WINDOW
+                && prompt.ids.len() <= WINDOW - prompt.max_tokens,
+            "invalid token budget"
+        );
+        let start = Instant::now();
+        engine.reset()?;
+        let mut scores = engine.append(&prompt.ids, prompt.chunk.unwrap_or(CHUNK))?;
+        let prefill = start.elapsed().as_secs_f64();
+        let mut ids = Vec::new();
+        let mut first = Vec::new();
+        for step in 0..prompt.max_tokens {
+            let next = engine::greedy(&scores);
+            ids.push(next);
+            if step == 0 {
+                for _ in 0..8 {
+                    let id = engine::greedy(&scores) as usize;
+                    first.push((id, scores[id]));
+                    scores[id] = f32::NEG_INFINITY;
+                }
+            }
+            if engine::stop(next) || step + 1 == prompt.max_tokens {
+                break;
+            }
+            scores = engine.append(&[next], 1)?;
+        }
+        let elapsed = start.elapsed().as_secs_f64();
+        println!(
+            "{}",
+            json!({"prompt":prompt.ids.len(),"prefill":prefill,"elapsed":elapsed,"ids":ids,"top":first})
+        );
+    }
+    Ok(())
+}

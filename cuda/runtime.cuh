@@ -1,0 +1,148 @@
+#pragma once
+#include "weights.cuh"
+#include <math_constants.h>
+#include <cub/block/block_reduce.cuh>
+
+struct alignas(128) Row {
+    BF residual[8192];
+    BF normalized[8192];
+    BF compressed[256];
+    BF mixed[8192];
+    BF input[2048];
+    BF inject[4];
+    BF output[2048];
+    BF query[8192];
+    BF extra[4096];
+    BF parameters[64];
+    float filtered[8192];
+    BF attended[4096];
+    BF router[256];
+    BF shared_gate;
+    int experts[8];
+    float scores[8];
+    BF intermediate[9][512];
+    BF expert_output[9][2048];
+    int selected[512];
+};
+
+struct History {
+    float recurrent[30][32][128][128];
+    BF convolution[30][3][8192];
+    BF phrase[9][8192];
+};
+
+struct Cache {
+    BF key[512];
+    BF value[512];
+    BF index[128];
+};
+
+struct Run {
+    const Model *model;
+    Row *rows;
+    History *history;
+    Cache *cache;
+    const int *tokens;
+    float *logits;
+    float *importance;
+    int start;
+    int count;
+    int capacity;
+    int layer;
+    int stage;
+    int precision;
+
+    __device__ const Layer &block() const { return model->layers[layer]; }
+    __device__ int recurrent() const { return layer - layer / 4; }
+    __device__ Cache &at(int position) const { return cache[(layer / 4) * capacity + position]; }
+    __device__ const Connection &connection() const {
+        return stage == 0 ? block().attention_input : block().expert_input;
+    }
+    __device__ const Mixer &mixer() const {
+        return stage == 2 ? model->output : connection().mixer;
+    }
+};
+
+static_assert(sizeof(Run) == 80);
+extern "C" __global__ void workspace_sizes(unsigned long long *sizes) {
+    sizes[0] = sizeof(Row);
+    sizes[1] = sizeof(History);
+    sizes[2] = sizeof(Cache);
+}
+
+__device__ float rounded(float value) {
+    return __bfloat162float(__float2bfloat16(value));
+}
+
+__device__ float sigmoid(float value) {
+    return 1.0f / (1.0f + __expf(-value));
+}
+
+__device__ float silu(float value) {
+    return value * sigmoid(value);
+}
+
+__device__ float sum_warp(float value) {
+    #pragma unroll
+    for (int step = 16; step; step /= 2) {
+        value += __shfl_xor_sync(0xffffffff, value, step);
+    }
+    return value;
+}
+
+template<int Threads>
+__device__ float sum_block(float value) {
+    using Reduce = cub::BlockReduce<float, Threads>;
+    __shared__ typename Reduce::TempStorage storage;
+    __shared__ float sum;
+    float total = Reduce(storage).Sum(value);
+    if (threadIdx.x == 0) {
+        sum = total;
+    }
+    __syncthreads();
+    float result = sum;
+    __syncthreads();
+    return result;
+}
+
+__device__ float dot_bf(const BF *weights, const BF *input, int columns) {
+    float value = 0;
+    for (int index = threadIdx.x % 32; index < columns; index += 32) {
+        value = fmaf(float(weights[index]), float(input[index]), value);
+    }
+    return sum_warp(value);
+}
+
+__device__ float dot_mx(Matrix weights, int row, int columns, const BF *input) {
+    const Byte *data = weights.data + row * columns;
+    const Byte *scales = weights.scales + row * (columns / 32);
+    float value = 0;
+    for (int index = threadIdx.x % 32; index < columns; index += 32) {
+        float weight = decode_fp8(data[index]) * decode_scale(scales[index / 32]);
+        value = fmaf(weight, float(input[index]), value);
+    }
+    return sum_warp(value);
+}
+
+__device__ float fp4_at(Matrix weights, int index) {
+    Byte code = weights.data[index / 2];
+    code = (index & 1) ? code >> 4 : code & 15;
+    return decode_fp4(code) * decode_fp8(weights.scales[index / 16]);
+}
+
+__device__ float dot_fp4(ExpertMatrix weights, int row, int columns, const BF *input) {
+    float value = 0;
+    for (int index = threadIdx.x % 32; index < columns; index += 32) {
+        float weight = fp4_at(weights.matrix, row * columns + index);
+        value = fmaf(weight, float(input[index]), value);
+    }
+    return sum_warp(value) * *weights.scale;
+}
+
+__device__ int warp_row() {
+    return (blockIdx.x * blockDim.x + threadIdx.x) / 32;
+}
+
+__device__ bool leader() {
+    return threadIdx.x % 32 == 0;
+}

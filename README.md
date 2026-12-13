@@ -4,7 +4,9 @@ Blink is an experiment in reducing the time from a fresh GPU sandbox request
 to the first useful response from Qwen4-35B-A3B. The target is a single
 RTX PRO 6000 Blackwell GPU, with a Rust server and CUDA kernels.
 
-The image includes a CUDA diagnostic for the SM120 GPU. Inference is still planned.
+The image runs a text-only Qwen4 forward pass from token IDs. It uses the
+[pinned NVFP4 checkpoint](model/README.md) and the model's MXFP8 and BF16
+tensors. This is experimental. Quality and long-context behavior are under test.
 
 ## Check a published build
 
@@ -30,6 +32,28 @@ docker run --rm --gpus 1 ghcr.io/abatilo/blink:latest check
 In a private sandbox, use `/blink standby` as the main process to run
 `/blink check` through authenticated process execution. The image includes BusyBox
 because the sandbox uses a shell for remote commands. No public port is needed.
+
+## Check token predictions
+
+Start `/blink predict` in a private GPU sandbox. It loads the verified text
+weights once. Send one JSON object per line on standard input. For example,
+the following prompt asks for the answer to a simple addition problem.
+
+```json
+{"ids":[248045,8678,198,24342,286,4879,369,716,310,974,13,248046,198,248045,846,198,3710,369,220,17,478,220,17,30,17308,440,1132,279,4087,13,248046,198,248045,74455,198,248068,248069],"max_tokens":10}
+```
+
+Each line of output includes the generated IDs, the highest eight initial
+logits, prompt processing time and total generation time in seconds. Each
+input starts a fresh sequence. Set `"chunk": 1` to process prompt tokens
+individually for comparison. Append `--file` to the command to use the file
+control. The default path downloads the selected ranges into pinned host
+buffers and copies them to the GPU.
+
+The reference for layer order, normalization and cache behavior is the
+[Transformers implementation](https://github.com/huggingface/transformers/blob/2f1c5dc47ad0f1e3f3456cd6925f070258a54f0b/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py).
+Blink reads the low-precision weights in place and uses BF16 activations
+with floating-point accumulation. It uses greedy selection.
 
 ## Build locally
 

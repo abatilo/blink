@@ -1,0 +1,266 @@
+use crate::gpu::Device;
+use crate::loader::{self, Weights};
+use crate::plan::Settings;
+use anyhow::{Context, Result, ensure};
+use cudarc::driver::{CudaFunction, CudaSlice, DevicePtr, DeviceRepr, LaunchConfig, PushKernelArg};
+use std::collections::HashMap;
+
+pub const VOCABULARY: usize = 248320;
+pub const WINDOW: usize = 131072;
+pub const CHUNK: usize = 256;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Run {
+    model: u64,
+    rows: u64,
+    history: u64,
+    cache: u64,
+    tokens: u64,
+    logits: u64,
+    importance: u64,
+    start: u32,
+    count: u32,
+    capacity: u32,
+    layer: u32,
+    stage: u32,
+    precision: u32,
+}
+
+const _: () = assert!(size_of::<Run>() == 80);
+unsafe impl DeviceRepr for Run {}
+
+pub struct Engine {
+    device: Device,
+    weights: Weights,
+    rows: CudaSlice<u8>,
+    history: CudaSlice<u8>,
+    cache: CudaSlice<u8>,
+    tokens: CudaSlice<u32>,
+    logits: CudaSlice<f32>,
+    importance: CudaSlice<f32>,
+    kernels: HashMap<&'static str, CudaFunction>,
+    count: usize,
+}
+
+fn workspace(device: &Device) -> Result<[usize; 3]> {
+    let kernel = device.module.load_function("workspace_sizes")?;
+    let mut sizes = device.stream.alloc_zeros::<u64>(3)?;
+    let config = LaunchConfig {
+        grid_dim: (1, 1, 1),
+        block_dim: (1, 1, 1),
+        shared_mem_bytes: 0,
+    };
+    unsafe {
+        device
+            .stream
+            .launch_builder(&kernel)
+            .arg(&mut sizes)
+            .launch(config)?
+    };
+    let numbers = device.stream.clone_dtoh(&sizes)?;
+    device.stream.synchronize()?;
+    ensure!(
+        numbers.iter().all(|size| *size > 0 && *size < 1 << 30),
+        "invalid device workspace"
+    );
+    Ok([
+        numbers[0] as usize,
+        numbers[1] as usize,
+        numbers[2] as usize,
+    ])
+}
+
+impl Engine {
+    pub fn new(settings: Settings, capacity: usize) -> Result<Self> {
+        ensure!(
+            capacity > 0 && capacity <= 1_048_576 && capacity.is_multiple_of(4),
+            "unsupported capacity"
+        );
+        let (device, weights) = loader::load(settings)?;
+        let [row_size, history_size, entry_size] = workspace(&device)?;
+        let stream = &device.stream;
+        let rows = stream.alloc_zeros(CHUNK * row_size)?;
+        let history = stream.alloc_zeros(history_size)?;
+        let cache = stream.alloc_zeros(capacity * 10 * entry_size)?;
+        let tokens = stream.alloc_zeros(capacity)?;
+        let logits = stream.alloc_zeros(VOCABULARY)?;
+        let importance = stream.alloc_zeros(CHUNK * (capacity / 4))?;
+        stream.synchronize()?;
+        let (free, total) = device.context.mem_get_info()?;
+        eprintln!(
+            "capacity={capacity} history_bytes={history_size} cache_bytes={} used_bytes={}",
+            cache.len(),
+            total - free
+        );
+        Ok(Self {
+            device,
+            weights,
+            rows,
+            history,
+            cache,
+            tokens,
+            logits,
+            importance,
+            kernels: HashMap::new(),
+            count: 0,
+        })
+    }
+
+    pub fn reset(&mut self) -> Result<()> {
+        self.device.stream.memset_zeros(&mut self.history)?;
+        self.count = 0;
+        Ok(())
+    }
+
+    fn launch(&mut self, name: &'static str, run: Run, blocks: u32, threads: u32) -> Result<()> {
+        if !self.kernels.contains_key(name) {
+            self.kernels
+                .insert(name, self.device.module.load_function(name).context(name)?);
+        }
+        let tokens = match name {
+            "recurrence" | "recurrent_history" | "phrase_history" | "vocabulary" => 1,
+            _ => run.count,
+        };
+        let config = LaunchConfig {
+            grid_dim: (blocks, tokens, 1),
+            block_dim: (threads, 1, 1),
+            shared_mem_bytes: 0,
+        };
+        unsafe {
+            self.device
+                .stream
+                .launch_builder(&self.kernels[name])
+                .arg(&run)
+                .launch(config)
+                .context(name)?
+        };
+        Ok(())
+    }
+
+    fn mix(&mut self, run: Run) -> Result<()> {
+        self.launch("normalize", run, 4, 256)?;
+        self.launch("mix_down", run, 33, 256)?;
+        self.launch("mix_up", run, 256, 256)
+    }
+
+    fn forward(&mut self, count: usize, last: bool) -> Result<()> {
+        let stream = &self.device.stream;
+        let mut run = Run {
+            model: self.weights.pointers.device_ptr(stream).0,
+            rows: self.rows.device_ptr(stream).0,
+            history: self.history.device_ptr(stream).0,
+            cache: self.cache.device_ptr(stream).0,
+            tokens: self.tokens.device_ptr(stream).0,
+            logits: self.logits.device_ptr(stream).0,
+            importance: self.importance.device_ptr(stream).0,
+            start: self.count as u32,
+            count: count as u32,
+            capacity: self.tokens.len() as u32,
+            layer: 0,
+            stage: 0,
+            precision: 0,
+        };
+        self.launch("embed", run, 32, 256)?;
+        for layer in 0..40 {
+            run.layer = layer;
+            run.stage = 0;
+            if layer == 1 {
+                self.launch("phrase_lookup", run, 16, 128)?;
+                self.launch("phrase_project", run, 1280, 256)?;
+                self.launch("phrase_gate", run, 4, 256)?;
+                self.launch("phrase_filter", run, 32, 256)?;
+                self.launch("phrase_history", run, 32, 256)?;
+            }
+            self.mix(run)?;
+            if layer % 4 == 3 {
+                self.launch("attention_project", run, 1232, 256)?;
+                self.launch("attention_cache", run, 18, 256)?;
+                self.launch("index_keys", run, 5, 128)?;
+                let groups = (run.start + run.count) / 4;
+                if groups > 512 {
+                    self.launch("index_scores", run, groups.div_ceil(8), 256)?;
+                    self.launch("select_groups", run, 1, 256)?;
+                }
+                self.launch("attention", run, 16, 256)?;
+            } else {
+                self.launch("recurrent_project", run, 1544, 256)?;
+                self.launch("recurrent_filter", run, 64, 128)?;
+                self.launch("recurrent_history", run, 32, 256)?;
+                self.launch("recurrence", run, 512, 256)?;
+                self.launch("recurrent_gate", run, 32, 128)?;
+            }
+            self.launch("project_output", run, 256, 256)?;
+            self.launch("inject", run, 32, 256)?;
+            run.stage = 1;
+            self.mix(run)?;
+            self.launch("route_logits", run, 33, 256)?;
+            self.launch("route", run, 1, 256)?;
+            self.launch("expert_up", run, 576, 256)?;
+            self.launch("expert_down", run, 2304, 256)?;
+            self.launch("combine", run, 8, 256)?;
+            self.launch("inject", run, 32, 256)?;
+        }
+        if last {
+            run.stage = 2;
+            self.mix(run)?;
+            self.launch("vocabulary", run, VOCABULARY as u32 / 8, 256)?;
+        }
+        self.device.stream.synchronize()?;
+        self.count += count;
+        Ok(())
+    }
+
+    pub fn append(&mut self, tokens: &[u32], chunk: usize) -> Result<Vec<f32>> {
+        ensure!(
+            !tokens.is_empty() && tokens.len() <= self.tokens.len() - self.count,
+            "context capacity exceeded or empty input"
+        );
+        ensure!((1..=CHUNK).contains(&chunk), "invalid chunk size");
+        ensure!(
+            tokens.iter().all(|&id| id < VOCABULARY as u32),
+            "invalid token"
+        );
+        let end = self.count + tokens.len();
+        self.device
+            .stream
+            .memcpy_htod(tokens, &mut self.tokens.slice_mut(self.count..end))?;
+        while self.count < end {
+            let length = (end - self.count).min(chunk);
+            self.forward(length, self.count + length == end)?;
+        }
+        let scores = self.device.stream.clone_dtoh(&self.logits)?;
+        self.device.stream.synchronize()?;
+        ensure!(
+            scores.iter().all(|value| value.is_finite()),
+            "nonfinite logits"
+        );
+        Ok(scores)
+    }
+}
+
+pub fn greedy(scores: &[f32]) -> u32 {
+    let mut best = 0;
+    for index in 1..scores.len() {
+        if scores[index] > scores[best] {
+            best = index;
+        }
+    }
+    best as u32
+}
+
+pub fn stop(token: u32) -> bool {
+    matches!(token, 248044 | 248046)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn greedy_prefers_the_first_maximum_and_preserves_special_tokens() {
+        assert_eq!(greedy(&[-3., -1., -1., -4.]), 1);
+        assert!(stop(248044) && stop(248046));
+        assert!(!stop(248058) && !stop(248059));
+    }
+}

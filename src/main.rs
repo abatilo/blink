@@ -1,8 +1,10 @@
 mod checkpoint;
 mod download;
+mod engine;
 mod gpu;
 mod loader;
 mod plan;
+mod predict;
 
 use anyhow::{Result, bail};
 use std::{env, thread};
@@ -13,6 +15,7 @@ fn main() -> Result<()> {
         bail!("expected one command");
     };
     match command.as_str() {
+        "predict" => predict::run(options)?,
         "load" => {
             let settings = plan::Settings::parse(options)?;
             let (device, weights) = loader::load(settings)?;
