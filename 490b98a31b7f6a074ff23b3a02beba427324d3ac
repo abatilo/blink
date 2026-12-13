@@ -1,0 +1,20 @@
+## Intent & Decisions
+Apply the native static activation contract in addition to the packed routed weights. Keep BF16 activation inputs for the MXFP8 paths as allowed by the checkpoint.
+
+## Actions & Verification
+Compiled SM120 device code locally using the pinned compiler and ran formatting, Clippy with warnings denied and all 19 Rust tests. Added GPU checks for packing order, E2M1 rounding, zero groups and scale pairing. Runtime checks await the CI digest.
+
+## Errors & Mistakes
+The first implementation read and checked input scales but did not apply them. That work is useful for a weight-only diagnostic but insufficient for a calibrated NVFP4 expert comparison.
+
+## Attempts & Outcomes
+An independent tensor evaluator chose the expected answer and tool marker both with and without NVFP4 input quantization. Those two examples cannot establish general equivalence.
+
+## Findings & Constraints
+Each group contains 16 values. Encode its peak divided by six times the calibration as E4M3, then round the normalized pair to E2M1 and store the first value in the low nibble. Apply both global scales to the product. The gate and up projection share one layer-wide input scale. Down projections use the selected expert's input calibration. Check the unobserved expert at layer 11 index 193 against the layer maximum.
+
+## Relevant Files & Commits
+ddf0416 contains the first projection kernels. model/layout.py specifies the weight pointer order. The pinned model card describes coupled scales and calibration.
+
+## Open Questions
+Establish same-input parity and measure the cost of scalar unpacking before using native block-scaled matrix instructions.
