@@ -1,0 +1,20 @@
+## Intent & Decisions
+Match the reductions in all 30 recurrent blocks at the dimensions used in the reference.
+
+## Actions & Verification
+Compiled SM120a code. The formatter, Clippy and the local Rust tests passed. A GPU experiment compared explicit orders with PyTorch 2.15 for state and query reductions. On random state inputs the chosen order matched all 4,096 sampled outputs at both batch sizes.
+
+## Errors & Mistakes
+The first summation experiment checked only a single grouping and missed the two accumulation stages in the PyTorch reduction. The second enumerated both.
+
+## Attempts & Outcomes
+With identical inputs the previous recurrence differed at 64 of 1,048,576 BF16 outputs in a 256-token case. Independent query normalization tests also showed the order for 128 entries matters.
+
+## Findings & Constraints
+Use 16 lanes per channel. Each lane first sums eight terms spaced 16 apart. Add groups of four lanes with equal remainder modulo four in order. Combine the remaining four totals in a tree. Preserve the existing state layout.
+
+## Relevant Files & Commits
+3a295f1 first corrected query scaling and state multiplication. validation/reference.py defines the operations under comparison.
+
+## Open Questions
+Recheck exact recurrent activations and next tokens with the other corrected projections.
