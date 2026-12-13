@@ -239,6 +239,7 @@ impl Engine {
         let tokens = match name {
             "recurrence" | "recurrent_history" | "phrase_history" | "group_experts" => 1,
             "vocabulary" => run.outputs.div_ceil(8),
+            "index_scores" => run.count.div_ceil(16),
             "choose_token" => run.outputs,
             "mix_down" | "mix_up" | "route_logits" | "phrase_project" | "project_input"
             | "project_output" | "shared_up" | "shared_down" => run.count.div_ceil(8),
@@ -314,7 +315,7 @@ impl Engine {
                 self.launch("index_keys", run, 5, 128)?;
                 let groups = (run.start + run.count) / 4;
                 if groups > 512 {
-                    self.launch("index_scores", run, groups.div_ceil(8), 256)?;
+                    self.launch("index_scores", run, groups.div_ceil(64), 256)?;
                     self.launch("select_groups", run, 1, 256)?;
                 }
                 self.launch("attention_scores", run, 16, 256)?;

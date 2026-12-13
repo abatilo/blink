@@ -184,14 +184,6 @@ __device__ float rms_inverse(const BF *input) {
     return rsqrtf(squared_norm<Width>(input) / Width + 1e-6f);
 }
 
-__device__ float dot_bf(const BF *weights, const BF *input, int columns) {
-    float value = 0;
-    for (int index = threadIdx.x % 32; index < columns; index += 32) {
-        value = fmaf(float(weights[index]), float(input[index]), value);
-    }
-    return sum_warp(value);
-}
-
 __device__ float fp4_at(Matrix weights, int index) {
     Byte code = weights.data[index / 2];
     code = (index & 1) ? code >> 4 : code & 15;
@@ -200,8 +192,4 @@ __device__ float fp4_at(Matrix weights, int index) {
 
 __device__ int warp_row() {
     return (blockIdx.x * blockDim.x + threadIdx.x) / 32;
-}
-
-__device__ bool leader() {
-    return threadIdx.x % 32 == 0;
 }

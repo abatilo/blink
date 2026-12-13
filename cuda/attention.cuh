@@ -59,19 +59,58 @@ extern "C" __global__ void index_keys(Run run) {
 }
 
 extern "C" __global__ void index_scores(Run run) {
-    int group = warp_row();
-    int groups = (run.start + blockIdx.y + 1) / 4;
-    if (groups <= 512 || group >= groups) {
+    int first = blockIdx.x * 64;
+    int start = blockIdx.y * 16;
+    int available = (run.start + min(start + 16, run.count)) / 4;
+    if (first >= available || available <= 512) {
         return;
     }
-    const BF *key = run.index_key(group * 4);
-    float score = 0;
-    for (int head = 0; head < 4; ++head) {
-        const BF *query = run.rows[blockIdx.y].extra + 1024 + head * 128;
-        score += fmaxf(0, dot_bf(key, query, 128));
+    int lane = threadIdx.x % 32;
+    int warp = threadIdx.x / 32;
+    __shared__ float keys[32][65];
+    __shared__ float queries[16][4][32];
+    float dots[2][2][4] = {};
+    for (int base = 0; base < 128; base += 32) {
+        for (int offset = warp; offset < 64; offset += 8) {
+            int group = min(first + offset, available - 1);
+            int token = min(start + offset / 4, run.count - 1);
+            keys[lane][offset] = float(run.index_key(group * 4)[base + lane]);
+            const BF *query = run.rows[token].extra + 1024 + (offset % 4) * 128;
+            queries[offset / 4][offset % 4][lane] = float(query[base + lane]);
+        }
+        __syncthreads();
+        #pragma unroll 8
+        for (int column = 0; column < 32; ++column) {
+            #pragma unroll
+            for (int row = 0; row < 2; ++row) {
+                #pragma unroll
+                for (int head = 0; head < 4; ++head) {
+                    float query = queries[warp + row * 8][head][column];
+                    #pragma unroll
+                    for (int side = 0; side < 2; ++side) {
+                        float key = keys[column][lane + side * 32];
+                        dots[row][side][head] = fmaf(query, key, dots[row][side][head]);
+                    }
+                }
+            }
+        }
+        __syncthreads();
     }
-    if (leader()) {
-        run.importance[blockIdx.y * (run.capacity / 4) + group] = score * rsqrtf(128.0f);
+    #pragma unroll
+    for (int row = 0; row < 2; ++row) {
+        int token = start + warp + row * 8;
+        int groups = (run.start + token + 1) / 4;
+        #pragma unroll
+        for (int side = 0; side < 2; ++side) {
+            int group = first + lane + side * 32;
+            if (token < run.count && groups > 512 && group < groups) {
+                float score = 0;
+                for (int head = 0; head < 4; ++head) {
+                    score += fmaxf(0, dots[row][side][head]);
+                }
+                run.importance[token * (run.capacity / 4) + group] = score * rsqrtf(128.0f);
+            }
+        }
     }
 }
 
