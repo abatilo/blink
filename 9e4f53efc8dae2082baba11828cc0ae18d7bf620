@@ -1,0 +1,20 @@
+## Intent & Decisions
+Preserve 131072 total tokens and 256-token chunks by default. Permit testing the proposed 256K, 512K and 1M contexts and 512 or 1024 token chunks without changing the API.
+
+## Actions & Verification
+Ran formatting, Clippy with warnings denied and all 20 Rust tests. Verified all 12 supported configuration pairs and rejection of invalid sizes. The previous artifact passed the hardware FP4 matrix test on SM120.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+None
+
+## Findings & Constraints
+The maximum row count matches the routing workspace. Dense diagnostic scores use additional device memory only on demand. Session admission uses the actual token allocation and shares it with generated tokens. The largest input length alone does not certify retrieval or model quality.
+
+## Relevant Files & Commits
+84e0206 bounds routing workspace size. a97c8d2 adds the optional dense vocabulary diagnostic. 7f403c4 implements the authenticated client without exposing a port.
+
+## Open Questions
+Validate speed, memory and long-position retrieval at increasing limits on the GPU before stating a supported maximum.
