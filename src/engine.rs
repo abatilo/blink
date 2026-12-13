@@ -321,7 +321,7 @@ impl Engine {
                 self.launch("project_input", run, 193, 128)?;
                 self.launch("recurrent_filter", run, 64, 128)?;
                 self.launch("recurrent_history", run, 32, 256)?;
-                self.launch("recurrence", run, 512, 256)?;
+                self.launch("recurrence", run, 256, 256)?;
                 self.launch("recurrent_gate", run, 32, 128)?;
             }
             self.launch("project_output", run, 32, 128)?;

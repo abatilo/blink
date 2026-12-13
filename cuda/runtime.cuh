@@ -142,7 +142,7 @@ __device__ float sum_block(float value) {
 }
 
 template<int Width>
-__device__ float rms_inverse(const BF *input) {
+__device__ float squared_norm(const BF *input) {
     static_assert(Width == 128 || Width == 256 || Width == 2048);
     constexpr int warps = Width < 512 ? Width / 128 : 4;
     __shared__ float totals[warps];
@@ -171,7 +171,12 @@ __device__ float rms_inverse(const BF *input) {
         sum = (sum + totals[2]) + (totals[1] + totals[3]);
     }
     __syncthreads();
-    return rsqrtf(sum / Width + 1e-6f);
+    return sum;
+}
+
+template<int Width>
+__device__ float rms_inverse(const BF *input) {
+    return rsqrtf(squared_norm<Width>(input) / Width + 1e-6f);
 }
 
 __device__ float dot_bf(const BF *weights, const BF *input, int columns) {

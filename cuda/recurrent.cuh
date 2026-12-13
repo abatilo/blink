@@ -15,7 +15,10 @@ extern "C" __global__ void recurrent_filter(Run run) {
     }
     value = rounded(silu(value));
     if (index < 4096) {
-        value *= rsqrtf(sum_block<128>(value * value) + 1e-6f);
+        __shared__ BF vector[128];
+        vector[threadIdx.x] = value;
+        __syncthreads();
+        value *= rsqrtf(squared_norm<128>(vector) + 1e-6f);
         if (index < 2048) {
             value *= rsqrtf(128.0f);
         }
@@ -41,17 +44,29 @@ extern "C" __global__ void recurrent_history(Run run) {
     save_history<3>(run, run.history->convolution[run.recurrent()], false);
 }
 
+__device__ float state_sum(float partial) {
+    int channel = threadIdx.x % 4;
+    float total = 0;
+    #pragma unroll
+    for (int offset = 0; offset < 16; offset += 4) {
+        total += __shfl_sync(0xffffffff, partial, channel + offset, 16);
+    }
+    total += __shfl_xor_sync(0xffffffff, total, 2);
+    total += __shfl_xor_sync(0xffffffff, total, 1);
+    return total;
+}
+
 extern "C" __global__ void recurrence(Run run) {
-    int head = blockIdx.x / 16;
-    int lane = threadIdx.x % 32;
-    int channel = (blockIdx.x % 16) * 8 + threadIdx.x / 32;
+    int head = blockIdx.x / 8;
+    int lane = threadIdx.x % 16;
+    int channel = (blockIdx.x % 8) * 16 + threadIdx.x / 16;
     int key_base = (head / 2) * 128 + lane;
     int output = head * 128 + channel;
     float *memory = run.history->recurrent[run.recurrent()][head][channel];
-    float state[4];
+    float state[8];
     #pragma unroll
-    for (int index = 0; index < 4; ++index) {
-        state[index] = memory[index * 32 + lane];
+    for (int index = 0; index < 8; ++index) {
+        state[index] = memory[index * 16 + lane];
     }
     const auto &attention = run.block().attention;
     float decay_scale = -expf(float(attention.parameters[2][head]));
@@ -63,26 +78,26 @@ extern "C" __global__ void recurrence(Run run) {
         float beta = rounded(sigmoid(float(row.parameters[head + 32])));
         float predicted = 0;
         #pragma unroll
-        for (int index = 0; index < 4; ++index) {
+        for (int index = 0; index < 8; ++index) {
             state[index] *= decay;
-            predicted += __fmul_rn(state[index], row.filtered[2048 + key_base + index * 32]);
+            predicted += __fmul_rn(state[index], row.filtered[2048 + key_base + index * 16]);
         }
-        float delta = (row.filtered[4096 + output] - sum_warp(predicted)) * beta;
+        float delta = (row.filtered[4096 + output] - state_sum(predicted)) * beta;
         float result = 0;
         #pragma unroll
-        for (int index = 0; index < 4; ++index) {
-            int position = key_base + index * 32;
+        for (int index = 0; index < 8; ++index) {
+            int position = key_base + index * 16;
             state[index] += __fmul_rn(delta, row.filtered[2048 + position]);
             result += __fmul_rn(state[index], row.filtered[position]);
         }
-        result = sum_warp(result);
+        result = state_sum(result);
         if (lane == 0) {
             row.attended[output] = result;
         }
     }
     #pragma unroll
-    for (int index = 0; index < 4; ++index) {
-        memory[index * 32 + lane] = state[index];
+    for (int index = 0; index < 8; ++index) {
+        memory[index * 16 + lane] = state[index];
     }
 }
 
