@@ -20,7 +20,6 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
 };
 use tokio::sync::{Mutex, mpsc};
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
@@ -113,8 +112,11 @@ fn routes(app: Arc<App>) -> Router {
 }
 
 async fn serve(settings: Configuration) -> Result<()> {
-    let start = Instant::now();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
+    eprintln!(
+        "listening={:.6}",
+        crate::PROCESS_START.elapsed().as_secs_f64()
+    );
     let app = Arc::new(App::default());
     let router = routes(app.clone());
     tokio::task::spawn_blocking(move || {
@@ -129,7 +131,7 @@ async fn serve(settings: Configuration) -> Result<()> {
         match result {
             Ok(session) => {
                 assert!(app.session.set(Arc::new(Mutex::new(session))).is_ok());
-                eprintln!("ready={:.4}", start.elapsed().as_secs_f64());
+                eprintln!("ready={:.6}", crate::PROCESS_START.elapsed().as_secs_f64());
             }
             Err(problem) => {
                 app.failed.store(true, Ordering::Release);

@@ -70,6 +70,35 @@ from sandbox import API, Sandbox, terminate
 terminate(Sandbox.from_id(sys.argv[1], base_url=API).result())' "$SANDBOX_ID"
 ```
 
+## Read the timing log
+
+The server logs timestamps in seconds since the process entered `main`.
+It uses a monotonic clock. Earlier builds measured `ready` from entry to
+the server loop. Keep these times separate from the client's clock.
+
+| Field | Event in the guest |
+| --- | --- |
+| `listening` | The loopback socket is bound. |
+| `first_byte` | A worker completes the first nonempty read of a weight response. |
+| `last_byte` | A worker finishes the last range payload. This precedes the final integrity checks. |
+| `uploaded_at` | All ranges passed their hashes and all upload copies completed. |
+| `prepared_at` | The weight scales and expanded projections passed validation. |
+| `ready` | The model finished a warmup pass and the server accepts chat requests. |
+| `prompt_at` | A validated request begins generation. |
+| `useful_at` | The server queued the first visible text of a completed answer or the finish event of a validated tool turn. |
+
+A value of `None` for `useful_at` means there was no such event.
+The server logs timing for a completed stream after queuing the terminal
+marker. Check the returned answer or action on the client before counting
+a success. For a cold start, measure from the client's sandbox request
+through receipt of the useful event. This includes scheduling, image
+pull, preparation and the relay. Those intervals can overlap.
+
+The `prefill` and `total` durations start at `prompt_at`. The first
+includes selection of the initial token. The second covers generation and
+queueing the complete stream. All log fields ending in `bytes` are counts,
+including `used_bytes`, which samples device memory usage at that stage.
+
 ## Check a context window
 
 Run a single retrieval case at 95% of the default context window.

@@ -13,9 +13,12 @@ mod tokenizer;
 mod tools;
 
 use anyhow::{Result, bail};
-use std::{env, thread};
+use std::{env, sync::LazyLock, thread, time::Instant};
+
+static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn main() -> Result<()> {
+    LazyLock::force(&PROCESS_START);
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     let Some((command, options)) = arguments.split_first() else {
         bail!("expected one command");

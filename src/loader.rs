@@ -11,9 +11,9 @@ use sha2::{Digest, Sha256};
 use std::fs::{File, remove_file};
 use std::io::Read;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 pub struct Weights {
     bytes: CudaSlice<u8>,
@@ -69,7 +69,50 @@ impl Weights {
     }
 }
 
-fn spool(parts: &[Part], sources: &[Remote], slot: usize) -> Result<File> {
+#[derive(Default)]
+struct Downloads<'a> {
+    sources: &'a [Remote],
+    first: OnceLock<Duration>,
+    last: Mutex<Option<Duration>>,
+}
+
+struct Incoming<'a, R> {
+    reader: std::io::Take<R>,
+    downloads: &'a Downloads<'a>,
+}
+
+impl<R: Read> Read for Incoming<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.reader.read(buffer)?;
+        if count != 0 {
+            self.downloads
+                .first
+                .get_or_init(|| crate::PROCESS_START.elapsed());
+            if self.reader.limit() == 0 {
+                let mut last = self.downloads.last.lock().unwrap();
+                *last = Some(crate::PROCESS_START.elapsed());
+            }
+        }
+        Ok(count)
+    }
+}
+
+impl Downloads<'_> {
+    fn stream(
+        &self,
+        part: &Part,
+        mut consume: impl FnMut(&mut dyn Read) -> Result<()>,
+    ) -> Result<()> {
+        self.sources[part.shard].stream(part.source, part.bytes, |reader| {
+            consume(&mut Incoming {
+                reader: reader.take(part.bytes as u64),
+                downloads: self,
+            })
+        })
+    }
+}
+
+fn spool(parts: &[Part], downloads: &Downloads<'_>, slot: usize) -> Result<File> {
     let path = std::env::temp_dir().join(format!("blink-{}", std::process::id()));
     let file = File::options()
         .read(true)
@@ -82,7 +125,7 @@ fn spool(parts: &[Part], sources: &[Remote], slot: usize) -> Result<File> {
     parts.par_iter().try_for_each_init(
         || vec![0; slot],
         |buffer, part| {
-            sources[part.shard].stream(part.source, part.bytes, |reader| {
+            downloads.stream(part, |reader| {
                 for position in (0..part.bytes).step_by(slot) {
                     let length = slot.min(part.bytes - position);
                     let chunk = &mut buffer[..length];
@@ -195,6 +238,10 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
         slot: settings.slot,
     };
     let transfer = Instant::now();
+    let downloads = Downloads {
+        sources: &sources,
+        ..Downloads::default()
+    };
     eprintln!(
         "resolved={ready:.3} workers={} requests={} pool_mib={} file={}",
         settings.workers,
@@ -203,7 +250,7 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
         settings.storage != Storage::Direct
     );
     let file = if settings.storage != Storage::Direct {
-        let file = pool.install(|| spool(&parts, &sources, settings.slot))?;
+        let file = pool.install(|| spool(&parts, &downloads, settings.slot))?;
         eprintln!("downloaded_to_file={:.3}", transfer.elapsed().as_secs_f64());
         if settings.storage == Storage::SyncedFile {
             let sync = Instant::now();
@@ -237,7 +284,7 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
                     },
                 )
             } else {
-                sources[part.shard].stream(part.source, part.bytes, |reader| {
+                downloads.stream(part, |reader| {
                     upload.copy(part, &mut slot, &uploaded, reader)
                 })
             };
@@ -253,6 +300,22 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
     }
     device.stream.synchronize()?;
     let uploaded = transfer.elapsed().as_secs_f64();
+    let uploaded_at = crate::PROCESS_START.elapsed();
+    let first = downloads
+        .first
+        .into_inner()
+        .context("no weight data received")?;
+    let last = downloads
+        .last
+        .into_inner()
+        .unwrap()
+        .context("no completed weight range")?;
+    eprintln!(
+        "first_byte={:.6} last_byte={:.6} uploaded_at={:.6}",
+        first.as_secs_f64(),
+        last.as_secs_f64(),
+        uploaded_at.as_secs_f64()
+    );
     let weights = Weights {
         bytes: upload.bytes.into_inner().unwrap(),
         pointers,
@@ -284,6 +347,29 @@ impl Read for FileReader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_payload_reads_advance_download_times() {
+        let downloads = Downloads::default();
+        let payload = &b"abc"[..];
+        let mut incoming = Incoming {
+            reader: payload.take(3),
+            downloads: &downloads,
+        };
+        let mut bytes = [0; 3];
+        assert_eq!(incoming.read(&mut []).unwrap(), 0);
+        assert!(downloads.first.get().is_none());
+        incoming.read_exact(&mut bytes[..1]).unwrap();
+        let first = *downloads.first.get().unwrap();
+        assert!(downloads.last.lock().unwrap().is_none());
+        incoming.read_exact(&mut bytes[1..]).unwrap();
+        assert_eq!(&bytes, b"abc");
+        assert_eq!(downloads.first.get(), Some(&first));
+        let last = downloads.last.lock().unwrap().unwrap();
+        assert!(last >= first);
+        assert_eq!(incoming.read(&mut bytes).unwrap(), 0);
+        assert_eq!(*downloads.last.lock().unwrap(), Some(last));
+    }
 
     #[test]
     fn out_of_order_ranges_and_partial_slots_restore_the_bytes() {

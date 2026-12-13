@@ -221,6 +221,7 @@ impl Session {
         let mut generated = 0;
         let mut stopped = false;
         let mut first = None;
+        let mut visible = None;
         for step in 0..request.limit {
             stream.active()?;
             generated += 1;
@@ -230,7 +231,12 @@ impl Session {
             }
             if let Some(delta) = output.push(id, &self.tokenizer, &request.tools)? {
                 match delta {
-                    Delta::Text(text) => stream.chunk(json!({"content":text}), None)?,
+                    Delta::Text(text) => {
+                        stream.chunk(json!({"content":text}), None)?;
+                        if visible.is_none() && !text.trim().is_empty() {
+                            visible = Some(crate::PROCESS_START.elapsed().as_secs_f64());
+                        }
+                    }
                     Delta::Call(call) => stream.call(output.calls - 1, call)?,
                 }
                 first.get_or_insert_with(|| stream.started.elapsed().as_secs_f64());
@@ -242,6 +248,11 @@ impl Session {
         }
         let finish = output.finish(stopped)?;
         stream.chunk(json!({}), Some(finish))?;
+        let useful = match finish {
+            "tool_calls" => Some(crate::PROCESS_START.elapsed().as_secs_f64()),
+            "stop" => visible,
+            _ => None,
+        };
         if request.usage {
             stream.send(json!({"id":stream.id,"object":"chat.completion.chunk","created":stream.created,"model":MODEL,"choices":[],"usage":{
                 "prompt_tokens":prompt,"completion_tokens":generated,"total_tokens":prompt+generated,
@@ -252,8 +263,12 @@ impl Session {
         if stopped && let Some(key) = request.key {
             self.previous = Some(Prefix { key, tokens });
         }
+        let prompt_at = stream
+            .started
+            .duration_since(*crate::PROCESS_START)
+            .as_secs_f64();
         eprintln!(
-            "prompt={prompt} cached={cached} generated={generated} hidden={} prefill={prefill:.4} first={first:?} total={:.4} finish={finish}",
+            "prompt={prompt} cached={cached} generated={generated} hidden={} prefill={prefill:.4} first={first:?} total={:.4} finish={finish} prompt_at={prompt_at:.6} useful_at={useful:?}",
             output.hidden,
             stream.started.elapsed().as_secs_f64()
         );

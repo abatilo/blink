@@ -181,9 +181,10 @@ impl Engine {
         let start = std::time::Instant::now();
         let expanded = expand_weights(&device, &weights, layer_size)?;
         eprintln!(
-            "expanded_bytes={} expansion={:.5}",
+            "expanded_bytes={} expansion={:.5} prepared_at={:.6}",
             expanded.len(),
-            start.elapsed().as_secs_f64()
+            start.elapsed().as_secs_f64(),
+            crate::PROCESS_START.elapsed().as_secs_f64()
         );
         let stream = &device.stream;
         let rows = stream.alloc_zeros(chunk * row_size)?;
