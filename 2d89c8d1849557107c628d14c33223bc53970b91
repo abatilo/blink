@@ -1,0 +1,20 @@
+## Intent & Decisions
+Expose the phases needed to compare cold process startup with elapsed client time. Anchor ready at main entry instead of the start of the server loop. Do not change API response bodies or include prompt content in diagnostic logs.
+
+## Actions & Verification
+Formatting, Clippy with warnings denied and 28 Rust tests passed. The new test checked empty reads, split reads, the final byte and EOF. Existing range tests check truncation and extra payload. A live comparison using the published image will check the ordering of guest times.
+
+## Errors & Mistakes
+The first wrapper used a borrowed trait object that forced an incompatible lifetime on the shared references. Changed the reader to a generic type. Took the last timestamp inside the lock so delayed updates cannot overwrite a later time with an earlier one.
+
+## Attempts & Outcomes
+Instrumented the common network reader. Timing the temporary file instead would have counted the second read and hidden the cost of the file path.
+
+## Findings & Constraints
+Every successful ranged response uses the same read adapter, including retries. The outer HTTP reader still checks for a trailing byte. The first timestamp is the first nonempty application read. The last timestamp observes the last payload read, ahead of the completion fence. The useful time marks queueing by the server. It does not measure receipt by a client. Partial turns cannot be counted as successful responses.
+
+## Relevant Files & Commits
+f30caef is the underlying CUDA implementation. client/probe.py records client time separately and validates the actual content.
+
+## Open Questions
+Measure the separation between first text and a valid tool call on fresh sandboxes.
