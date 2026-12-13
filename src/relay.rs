@@ -8,6 +8,14 @@ pub fn submit(wait: bool) -> Result<()> {
     let mut message = String::new();
     io::stdin().read_line(&mut message)?;
     ensure!(!message.is_empty(), "expected a chat request");
+    std::thread::spawn(|| {
+        let mut signal = String::new();
+        match io::stdin().read_line(&mut signal) {
+            Ok(0) => {}
+            Ok(_) if signal.trim_end() == "cancel" => std::process::exit(0),
+            _ => std::process::exit(2),
+        }
+    });
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout_read(Duration::from_secs(90))

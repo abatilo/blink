@@ -1,0 +1,12 @@
+[project]
+name = "blink-sandbox-client"
+version = "0.1.0"
+requires-python = ">=3.11,<4"
+dependencies = [
+    "cwsandbox>=1.30,<2",
+    "httpx>=0.28,<1",
+    "openai>=3.68,<4",
+]
+
+[tool.uv]
+package = false

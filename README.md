@@ -19,6 +19,49 @@ build publishes it to GitHub Container Registry under the full Git commit
 SHA and `latest`. For a repeatable run, use the image digest in the
 [workflow summary](https://github.com/abatilo/blink/actions/workflows/image.yml).
 
+## Measure a fresh sandbox
+
+The [Python client](client/probe.py) uses the OpenAI SDK and CoreWeave
+Sandbox SDK. Each command creates one billable RTX PRO 6000 sandbox. The
+client requests eight CPU cores and 20 GiB of host memory. It starts the
+clock immediately before requesting the sandbox. The default trial
+deadline is 180 seconds and the sandbox lifetime is 15 minutes.
+
+1. Install [uv](https://docs.astral.sh/uv/).
+2. Configure `CWSANDBOX_API_KEY` on the controller using your approved credential provider.
+3. Set `DIGEST` to the `sha256:…` value from a successful workflow run.
+4. Run either command from the repository root.
+
+```sh
+uv run --locked --project client client/probe.py "$DIGEST" text
+uv run --locked --project client client/probe.py "$DIGEST" tool
+```
+
+The text trial checks a seven-digit answer to a 128-token prompt. The tool
+trial validates the function name, file path and terminal event. It returns
+a synthetic file and checks the answer and prefix reuse. Each command
+prints the sandbox ID and terminal status on standard error. A successful
+trial prints timings and token counts as JSON on standard output. The
+follow-up timer starts when the client submits the tool result. Add
+`--file` to run the same request through temporary files.
+
+The client sends only the request body through authenticated process
+execution. The OpenAI SDK uses an in-process HTTP transport. It connects
+to the relay without exposing a port or sending credentials to the guest.
+Closing an unfinished stream sends a second line containing `cancel`
+to the relay. The server checks for disconnects between prompt chunks
+and generated tokens.
+
+If cleanup fails, set `SANDBOX_ID` to the recorded ID for that trial.
+From the `client` directory, run the same stop and verification routine
+before starting another trial.
+
+```sh
+uv run --locked python -c 'import sys
+from sandbox import API, Sandbox, terminate
+terminate(Sandbox.from_id(sys.argv[1], base_url=API).result())' "$SANDBOX_ID"
+```
+
 ## Check the GPU
 
 Run this command on a Linux host with a compatible NVIDIA driver and
