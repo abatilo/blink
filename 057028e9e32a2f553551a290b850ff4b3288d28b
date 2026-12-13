@@ -1,0 +1,20 @@
+## Intent & Decisions
+Give the inconclusive coding result an independent follow-up on a different public source. Keep every eligible reviewed test task and one greedy attempt per model. Hide test examples from both models.
+
+## Actions & Verification
+Downloaded the reviewed file from the pinned Google Research commit. Checked all 257 published solutions in isolated WebAssembly before generating replies. All 256 included solutions passed through the complete decoder and evaluator. All 260 negative controls failed. Both earlier prompt files matched byte for byte, and rescoring the primary and expanded generations reproduced their earlier results. The independent encoder matched every new input. Tested mismatched identities, a one-task gain, and mutually exclusive flags. Ruff, formatting and local links passed.
+
+## Errors & Mistakes
+A prototype wrapped tests in a function called check. That shadowed the function being tested in problem 56. Execute the supplied assertions before defining the grader entry point. The locked interpreter warns about backslash escapes in upstream tasks 305 and 454.
+
+## Attempts & Outcomes
+Task 123 exhausted all WebAssembly fuel even on the published solution. Verified the fuel trap and excluded the task before either model ran. Keep the original limit to avoid a different rule for one response.
+
+## Findings & Constraints
+Use test names only to select the public entry point signature. Derive prompts without executing dataset code in the host interpreter. Hold out every assertion. Keep the MBPP score separate because the problems and prompt style differ from HumanEval.
+
+## Relevant Files & Commits
+ca2762d preserved the first 300 inputs. quality/grader.py provides the limited interpreter. quality/results.md reports why the extra evaluation is warranted.
+
+## Open Questions
+Compare the two frozen models on the 256 new tasks.
