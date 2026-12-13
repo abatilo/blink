@@ -183,6 +183,7 @@ impl Engine {
         let tokens = match name {
             "recurrence" | "recurrent_history" | "phrase_history" | "group_experts" => 1,
             "vocabulary" | "choose_token" => run.outputs,
+            "attention_project" | "recurrent_project" | "project_output" => run.count.div_ceil(8),
             "expert_up" | "expert_down" => (8 * run.count).min(run.count + 224),
             _ => run.count,
         };
@@ -249,7 +250,7 @@ impl Engine {
             }
             self.mix(run)?;
             if layer % 4 == 3 {
-                self.launch("attention_project", run, 1232, 256)?;
+                self.launch("attention_project", run, 154, 128)?;
                 self.launch("attention_cache", run, 18, 256)?;
                 self.launch("index_keys", run, 5, 128)?;
                 let groups = (run.start + run.count) / 4;
@@ -259,13 +260,13 @@ impl Engine {
                 }
                 self.launch("attention", run, 16, 256)?;
             } else {
-                self.launch("recurrent_project", run, 1544, 256)?;
+                self.launch("recurrent_project", run, 193, 128)?;
                 self.launch("recurrent_filter", run, 64, 128)?;
                 self.launch("recurrent_history", run, 32, 256)?;
                 self.launch("recurrence", run, 512, 256)?;
                 self.launch("recurrent_gate", run, 32, 128)?;
             }
-            self.launch("project_output", run, 256, 256)?;
+            self.launch("project_output", run, 32, 128)?;
             self.launch("inject", run, 32, 256)?;
             run.stage = 1;
             self.mix(run)?;

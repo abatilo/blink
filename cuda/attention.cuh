@@ -1,27 +1,16 @@
 #pragma once
-#include "runtime.cuh"
+#include "matrix.cuh"
 #include <cub/block/block_scan.cuh>
 
 extern "C" __global__ void attention_project(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int output = warp_row();
-    int projection = 0;
-    BF *destination = row.query;
-    if (output >= 8192) {
-        output -= 8192;
-        if (output < 1024) {
-            projection = 1 + output / 512;
-            destination = row.extra + (output / 512) * 512;
-            output %= 512;
-        } else {
-            projection = 3;
-            destination = row.extra + 1024;
-            output -= 1024;
-        }
-    }
-    float result = dot_mx(run.block().attention.projections[projection], output, 2048, row.input);
-    if (leader()) {
-        destination[output] = result;
+    int output = warp_row() * 16;
+    if (output < 8192) {
+        project(run, 0, output, &Row::input, &Row::query);
+    } else if (output < 9216) {
+        int head = (output - 8192) / 512;
+        project(run, 1 + head, output % 512, &Row::input, &Row::extra, head * 512);
+    } else {
+        project(run, 3, output - 9216, &Row::input, &Row::extra, 1024);
     }
 }
 

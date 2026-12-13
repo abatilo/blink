@@ -1,27 +1,15 @@
 #pragma once
-#include "runtime.cuh"
+#include "matrix.cuh"
 
 extern "C" __global__ void recurrent_project(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int output = warp_row();
-    int projection;
-    BF *destination;
+    int output = warp_row() * 16;
     if (output < 8192) {
-        projection = 0;
-        destination = row.query;
+        project(run, 0, output, &Row::input, &Row::query);
     } else if (output < 12288) {
-        projection = 1;
-        destination = row.extra;
-        output -= 8192;
+        project(run, 1, output - 8192, &Row::input, &Row::extra);
     } else {
-        output -= 12288;
-        projection = 2 + output / 32;
-        destination = row.parameters + (output / 32) * 32;
-        output %= 32;
-    }
-    float result = dot_mx(run.block().attention.projections[projection], output, 2048, row.input);
-    if (leader()) {
-        destination[output] = result;
+        int parameter = (output - 12288) / 32;
+        project(run, 2 + parameter, output % 32, &Row::input, &Row::parameters, parameter * 32);
     }
 }
 
@@ -121,10 +109,5 @@ extern "C" __global__ void recurrent_gate(Run run) {
 }
 
 extern "C" __global__ void project_output(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int column = warp_row();
-    float value = dot_mx(run.block().attention.projections[4], column, 4096, row.attended);
-    if (leader()) {
-        row.output[column] = value;
-    }
+    project(run, 4, warp_row() * 16, &Row::attended, &Row::output);
 }
