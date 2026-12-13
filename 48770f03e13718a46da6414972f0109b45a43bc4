@@ -1,0 +1,20 @@
+## Intent & Decisions
+Check whether a separate set of short Python problems resolves the uncertainty in HumanEval. Keep the two samples separate. Use exactly the frozen input IDs, one attempt and the same output limit in both engines.
+
+## Actions & Verification
+Ran Blink and the pinned FP8 engine in separate private RTX PRO 6000 sandboxes. Confirmed both reached a terminal state. Scored both sets with isolated WebAssembly interpreters. Verified 256 unique task rows and both response digests. Checked 77 local links. The paired bootstrap gives -0.390625 points with a 95 percent interval of -3.125 to +2.34375.
+
+## Errors & Mistakes
+The initial local table generator reused a name for the FP8 count and the metadata. Corrected it before writing the report and checked both numbers against the task rows. The raw predictions and scores did not change.
+
+## Attempts & Outcomes
+Blink and the reference agreed on 245 of 256 outcomes. Blink alone passed five and FP8 alone passed six. All three completions cut off at 768 tokens count as failures.
+
+## Findings & Constraints
+One canonical problem exceeded the interpreter fuel limit and was excluded before predictions. The comparison covers two engines and two checkpoints together. The resident decode rate excludes the first token and includes a check of the first scores. It does not time delivery to a client.
+
+## Relevant Files & Commits
+057028e fixes the MBPP inputs and grader. 0208cb7 identifies the serving image. See quality/reference.md for the separate FP8 configuration and quality/evaluate.py for the paired calculation.
+
+## Open Questions
+The lower confidence bound still allows a loss of more than two points. These results cannot qualify arbitrary agent workloads.
