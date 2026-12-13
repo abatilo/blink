@@ -73,7 +73,7 @@ of requests, including failures. Repeated templates limit the variety.
 A zero-width interval means no differences appeared in these pairs.
 It cannot show that the models agree on every possible tool interaction.
 
-## Reproduce the comparison
+## Reproduce the HumanEval and tool comparison
 
 Use the following digest for Blink. Follow the [grader instructions](README.md)
 and the [FP8 recipe](reference.md). Set `DIGEST` to the part after `@`.
@@ -98,6 +98,56 @@ Each array occupies one line with a trailing newline.
 | FP8 | 300 | 22,336 | `51a3fcb1761697b22b2b83ab1d320bbc482ec0740a6f67f1cabf4d0c782e9066` |
 | Blink | 564 | 41,353 | `45e3d5986b50341503ad3b71d2b4c55f1e075c90e23f5c54e4004105cac2137e` |
 | FP8 | 564 | 41,997 | `585c325d57644728b90f951d30fd5f98b077528f6a7fa6c9ad1e5217932637bd` |
+
+## Check a separate set of Python tasks
+
+On [Mostly Basic Python Problems](README.md#check-a-separate-set-of-python-tasks)
+(MBPP), Blink passed 188 of 256 and FP8 passed 189.
+The paired difference was −0.39 percentage points.
+The 95% interval was −3.13 to +2.34 points.
+The interval allows a loss of more than two points.
+We added this separate test after the expanded HumanEval comparison.
+We did not pool the two datasets.
+
+| Outcome | Tasks |
+| --- | ---: |
+| Both passed | 183 |
+| Only Blink passed | 5 |
+| Only FP8 passed | 6 |
+| Both failed | 62 |
+
+The [task records](mbpp.csv) give the scores, output lengths and stop
+conditions for each disagreement and each matching outcome. Blink
+reached the 768-token budget on tasks 138 and 440. FP8 reached the limit on task 286.
+We counted all truncated responses as failures.
+
+Before either run, we excluded task 123 because the published solution
+exhausted the interpreter budget. The isolated grader accepted the
+other 256 published solutions and rejected all 260 negative controls.
+Both models received the same 21,104 prompt tokens in total.
+The SHA-256 digest of the prompt file was
+`2d1d534993d6f6761c3746c4247405d84ab3adac28ee06f32b4019ad0b26471b`.
+
+We used [Blink at 0208cb7](https://github.com/abatilo/blink/commit/0208cb735a4c61cc110422ce87fd8ee1d35f4ac8)
+and the [FP8 reference](reference.md) on separate RTX PRO 6000
+sandboxes. The following digest identifies the Blink image for MBPP.
+
+```text
+ghcr.io/abatilo/blink@sha256:fea6e9745ff2d1a4094baca0b378c434709bd5628a950859c9c4340512f25a02
+```
+
+Use the same one-array-per-line method above for the response hashes.
+
+| Model | Records | Output tokens | SHA-256 |
+| --- | ---: | ---: | --- |
+| Blink | 256 | 21,740 | `3fda60a827490dc1cc01e0429b17fb656bc5cb5019702653a7c2b2d68f51b0d4` |
+| FP8 | 256 | 21,159 | `b979c8728fc89627434bba306fb6027f26e12998f8843c759f60f8ea3202142a` |
+
+With weights resident, Blink generated a median of 50.7 tokens per
+second. For each response we divided the number of tokens after the
+first by the elapsed seconds after prompt processing. The median
+response contained 61 tokens. These timings include the first
+score check in `blink predict`. They exclude network delivery.
 
 ## Resources during coding
 
