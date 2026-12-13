@@ -1,0 +1,20 @@
+## Intent & Decisions
+Follow the agreed sequence of context budgets. Keep the same prompt generator, image, relay client and answer rules used for the corrected 128K series.
+
+## Actions & Verification
+Ran five private RTX PRO 6000 sandboxes and confirmed each completed. Checked 100 retrievals, 20 of each depth, plus 20 overflow and 20 isolation results. All passed, as did the four two-file lookups. Verified the formatted histories, 262128 prompt tokens, zero prefix reuse, 360 device samples and 87 internal links.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The first visible answer took 54.69 seconds at the median. Observed 4885 prompt tokens per second. Used a cold server once per group of four seeds, a short text warmup and independent histories.
+
+## Findings & Constraints
+The GPU had 97887 MiB. The top sample was 41905 MiB and can miss transient allocations. The longest input admitted here includes a 16-token response reservation. Each correct lookup stops before using the whole reservation.
+
+## Relevant Files & Commits
+ba2f36a documents the earlier 128K tests. 548a9d8 supplies the relay client and 0208cb7 supplies the server. Use client/retrieval.py for fixed prompts and rejection checks.
+
+## Open Questions
+Test 524288 and then 1048576 on the same digest. These short outputs and controlled synthetic distractors cannot measure general reasoning at depth.
