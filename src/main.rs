@@ -1,3 +1,5 @@
+mod checkpoint;
+mod download;
 mod gpu;
 
 use anyhow::{Result, bail};
@@ -10,6 +12,7 @@ fn main() -> Result<()> {
     };
     match command.as_str() {
         "--version" => println!(concat!("blink ", env!("CARGO_PKG_VERSION"))),
+        "index" => checkpoint::index()?,
         "check" => gpu::Device::open()?.check()?,
         "standby" => loop {
             thread::park()
