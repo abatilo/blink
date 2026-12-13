@@ -3,7 +3,7 @@ import json
 import random
 from pathlib import Path
 
-from fixtures import blink, chats, problems, tool_case
+from fixtures import batches, blink, chats, problems, tool_case
 from grader import Grader
 
 
@@ -18,8 +18,10 @@ def valid_call(completion: dict, expected: dict) -> bool:
     ) == json.dumps(target, sort_keys=True)
 
 
-def score(binary: Path, directory: Path, responses: Path) -> dict[str, dict[str, bool]]:
-    cases = problems(directory)
+def score(
+    binary: Path, directory: Path, responses: Path, expanded: bool = False
+) -> dict[str, dict[str, bool]]:
+    cases = problems(directory, expanded)
     prompts = chats(cases)
     inputs = []
     for line, (chat, limit) in zip(
@@ -34,39 +36,46 @@ def score(binary: Path, directory: Path, responses: Path) -> dict[str, dict[str,
     completions = iter(blink(binary, "decode", inputs))
     grader = Grader(directory)
     coding = {}
-    for case in cases:
-        result = next(completions)
-        coding[case["task_id"]] = result.get(
-            "finish_reason"
-        ) == "stop" and grader.passed(case, result["text"])
     calls = {}
     answers = {}
     tools = {}
-    for index in range(100):
-        _, _, call, answer = tool_case(index)
-        first = next(completions)
-        second = next(completions)
-        key = f"tool/{index}"
-        calls[key] = valid_call(first, call)
-        answers[key] = (
-            second.get("finish_reason") == "stop" and second["text"].strip() == answer
-        )
-        tools[key] = calls[key] and answers[key]
+    for tasks, indices in batches(cases):
+        for case in tasks:
+            result = next(completions)
+            coding[case["task_id"]] = result.get(
+                "finish_reason"
+            ) == "stop" and grader.passed(case, result["text"])
+        for index in indices:
+            _, _, call, answer = tool_case(index)
+            first = next(completions)
+            second = next(completions)
+            key = f"tool/{index}"
+            calls[key] = valid_call(first, call)
+            answers[key] = (
+                second.get("finish_reason") == "stop"
+                and second["text"].strip() == answer
+            )
+            tools[key] = calls[key] and answers[key]
     return {"coding": coding, "tools": tools, "calls": calls, "answers": answers}
 
 
 def paired(candidate: dict[str, bool], reference: dict[str, bool]) -> dict:
-    if candidate.keys() != reference.keys() or len(reference) != 100:
-        raise ValueError("paired benchmark requires the same 100 task IDs")
+    count = len(reference)
+    if candidate.keys() != reference.keys() or count not in (100, 164, 200):
+        raise ValueError("paired benchmark requires the same complete set of task IDs")
     differences = [candidate[key] - reference[key] for key in candidate]
     generator = random.Random(20261213)
-    gains = sorted(sum(generator.choices(differences, k=100)) for _ in range(20000))
+    gains = sorted(sum(generator.choices(differences, k=count)) for _ in range(20000))
+
+    def points(gain: int) -> float:
+        return 100 * gain / count
+
     return {
-        "count": len(differences),
+        "count": count,
         "candidate": sum(candidate.values()),
         "reference": sum(reference.values()),
-        "gain_points": sum(differences),
-        "paired_bootstrap_95_points": [gains[499], gains[19499]],
+        "gain_points": points(sum(differences)),
+        "paired_bootstrap_95_points": [points(gains[499]), points(gains[19499])],
         "candidate_only": [
             key for key in candidate if candidate[key] and not reference[key]
         ],
@@ -82,12 +91,17 @@ def main() -> None:
     parser.add_argument("directory", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("reference", type=Path, nargs="?")
+    parser.add_argument("--expanded", action="store_true")
     arguments = parser.parse_args()
-    candidate = score(arguments.binary, arguments.directory, arguments.candidate)
+    candidate = score(
+        arguments.binary, arguments.directory, arguments.candidate, arguments.expanded
+    )
     if not arguments.reference:
         print(json.dumps(candidate))
         return
-    reference = score(arguments.binary, arguments.directory, arguments.reference)
+    reference = score(
+        arguments.binary, arguments.directory, arguments.reference, arguments.expanded
+    )
     print(
         json.dumps(
             {name: paired(rows, reference[name]) for name, rows in candidate.items()}

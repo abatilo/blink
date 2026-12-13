@@ -22,12 +22,12 @@ def verified(path: Path, digest: str) -> bytes:
     return content
 
 
-def problems(directory: Path) -> list[dict]:
+def problems(directory: Path, expanded: bool = False) -> list[dict]:
     data = verified(directory / "HumanEval.jsonl.gz", HUMAN_EVAL)
     rows = list(map(json.loads, gzip.decompress(data).splitlines()))
     if [row["task_id"] for row in rows] != [f"HumanEval/{i}" for i in range(164)]:
         raise ValueError("unexpected HumanEval tasks")
-    return rows[:100]
+    return rows if expanded else rows[:100]
 
 
 def definition(index: int) -> dict:
@@ -92,18 +92,26 @@ def tool_case(index: int) -> tuple[dict, dict, dict, str]:
     return question, follow_up, call, result
 
 
+def batches(tasks: list[dict]) -> list[tuple[list[dict], range]]:
+    result = [(tasks[:100], range(100))]
+    if len(tasks) > 100:
+        result.append((tasks[100:], range(100, 200)))
+    return result
+
+
 def chats(tasks: list[dict]) -> list[tuple[dict, int]]:
     prompts = []
-    for task in tasks:
-        instruction = (
-            "Complete this Python function. Return one Python code block with the full "
-            "function, signature, imports and any required helpers. Omit examples and prose.\n\n"
-        )
-        user = {"role": "user", "content": instruction + task["prompt"]}
-        prompts.append(({"messages": [user]}, 768))
-    for index in range(100):
-        question, follow_up, _, _ = tool_case(index)
-        prompts.extend([(question, 128), (follow_up, 96)])
+    for coding, tools in batches(tasks):
+        for task in coding:
+            instruction = (
+                "Complete this Python function. Return one Python code block with the full "
+                "function, signature, imports and any required helpers. Omit examples and prose.\n\n"
+            )
+            user = {"role": "user", "content": instruction + task["prompt"]}
+            prompts.append(({"messages": [user]}, 768))
+        for index in tools:
+            question, follow_up, _, _ = tool_case(index)
+            prompts.extend([(question, 128), (follow_up, 96)])
     return prompts
 
 
@@ -116,8 +124,8 @@ def blink(binary: Path, command: str, inputs: list[dict]) -> list[dict]:
     return results
 
 
-def inputs(binary: Path, directory: Path) -> bytes:
-    prompts = chats(problems(directory))
+def inputs(binary: Path, directory: Path, expanded: bool = False) -> bytes:
+    prompts = chats(problems(directory, expanded))
     encoded = blink(binary, "encode", [chat for chat, _ in prompts])
     records = []
     for prompt, (_, budget) in zip(encoded, prompts, strict=True):
@@ -131,11 +139,14 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--expanded", action="store_true")
     arguments = parser.parse_args()
-    payload = inputs(arguments.binary, arguments.directory)
-    if (
-        hashlib.sha256(payload).hexdigest()
-        != "13f4145a13458cf3966abbe6906d4cab6117e87e0545e9b34a8670c305138d0c"
-    ):
+    payload = inputs(arguments.binary, arguments.directory, arguments.expanded)
+    expected = (
+        "b8197a27a4e8c6a62f2740bb334164f8c9e463ca0c3a75cb2a1c04e2e0831501"
+        if arguments.expanded
+        else "13f4145a13458cf3966abbe6906d4cab6117e87e0545e9b34a8670c305138d0c"
+    )
+    if hashlib.sha256(payload).hexdigest() != expected:
         raise ValueError("prompt IDs or output budgets differ from the fixed histories")
     arguments.output.write_bytes(payload)

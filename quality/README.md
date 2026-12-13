@@ -36,7 +36,7 @@ uv run --locked --project quality quality/test_grader.py "$work"
 python3 quality/fixtures.py target/debug/blink "$work" "$work/prompts.jsonl"
 ```
 
-Expect 100 passing canonical solutions and 104 failing controls. The
+Expect 164 passing canonical solutions and 168 failing controls. The
 fixture generator checks a digest of all inputs and output budgets against
 the IDs verified with Qwen's encoder. The longest total budget is 1,153
 tokens. Each line contains only the prompt IDs and the output limit.
@@ -61,3 +61,20 @@ for the difference in percentage points. It resamples 100 paired tasks
 the supplied tasks. A low number of disagreements and repeated tool
 templates limit their use for predicting results on new tasks. A
 zero-width interval cannot establish general equivalence.
+
+## Expand an inconclusive comparison
+
+Keep the first 100 tasks in each category as the primary comparison.
+The expanded set appends the remaining 64 HumanEval tasks, then both
+turns for tool tasks 100 through 199. The first 300 histories and their
+budgets stay identical. The longest total budget becomes 1,227 tokens.
+
+1. Add `--expanded` to the `fixtures.py` command. Give the output a new name.
+2. Generate predictions for all 564 histories with the same settings.
+   When the reference uses batches, start a new batch after line 300.
+   To reuse an existing primary run, generate only lines 301 through 564
+   and append those responses to a copy of the primary predictions.
+3. Add `--expanded` to the `evaluate.py` command and pass the two expanded
+   files. Expect 164 paired coding tasks and 200 paired tool tasks.
+4. Report both sample sizes and both sets of results. A second look at
+   the data makes the expanded interval descriptive.

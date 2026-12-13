@@ -7,7 +7,7 @@ from grader import Grader
 
 def check(directory: Path) -> None:
     grader = Grader(directory)
-    tasks = problems(directory)
+    tasks = problems(directory, expanded=True)
     for problem in tasks:
         answer = problem["prompt"] + problem["canonical_solution"]
         assert grader.passed(problem, "```python\n" + answer + "\n```"), problem[
@@ -22,7 +22,7 @@ def check(directory: Path) -> None:
         "data = bytearray(256 << 20)",
     ):
         assert not grader.passed(tasks[0], code)
-    print("All 100 canonical solutions passed and all 104 negative controls failed.")
+    print("All 164 canonical solutions passed and all 168 negative controls failed.")
 
 
 if __name__ == "__main__":
