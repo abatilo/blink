@@ -13,6 +13,28 @@ The coding results leave open a loss of more than two percentage points
 relative to the official FP8 checkpoint. The [prediction test](validation)
 checks the engine against the same NVFP4 weights.
 
+## Cold starts on one RTX PRO 6000
+
+Direct loading from Hugging Face was faster in 53 of 60 pairs of
+fresh sandboxes. All 120 attempts passed. The client measured from
+the request for a new sandbox, including scheduling and image pull.
+
+| Useful event | File median | Direct median | Reduction | File 90th | Direct 90th |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First visible text | 60.53 s | 32.11 s | 46.9% | 110.61 s | 67.63 s |
+| Validated tool call | 69.28 s | 32.78 s | 52.7% | 84.14 s | 68.89 s |
+
+The [paired results](validation/startup.md) include all trials,
+confidence intervals and the cost of each stage. The median gains
+held in both launch orders. The text result at the 90th percentile
+remains uncertain. Physical placement and upstream cache state were
+outside our control.
+
+Blink loads 33.42 GB of text weights into GPU memory through pinned
+host buffers. The default path skips the temporary file. The
+benchmark image has 15.27 MiB of compressed layers and contains no
+model weights.
+
 ## Check a published build
 
 ```sh
@@ -265,11 +287,3 @@ docker run --rm --platform linux/amd64 --read-only --network none blink:local --
 The build downloads and verifies NVIDIA compiler components and compiles
 native SM120a code. The runtime uses a distroless base with the dynamic
 loader for the host driver. It contains no compiler or model weights.
-
-## Inference plan
-
-- Load text-only NVFP4 weights from Hugging Face at startup. Keep model
-  weights out of the image.
-- Stream text and structured tool calls through OpenAI Chat Completions.
-- Validate 131,072 total tokens first, then test up to 1,048,576.
-- Measure scheduling, image pulls, weight loading and inference together.

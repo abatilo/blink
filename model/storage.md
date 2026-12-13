@@ -2,8 +2,9 @@
 
 Direct disk I/O was the fastest file path on both passes. We selected
 `--uncached-file` for full startup trials. Direct upload saved 37.35 s
-on median load time against that control in this small screen. The next
-test includes sandbox startup, inference and delivery to the client.
+on median load time against that control in this small screen. The [paired
+trials](../validation/startup.md) include sandbox startup, inference
+and delivery to the client.
 
 All paths used the [same image](https://github.com/abatilo/blink/commit/0208cb735a4c61cc110422ce87fd8ee1d35f4ac8)
 on one RTX PRO 6000 Blackwell Server Edition. The [earlier screen](transfer.md)
