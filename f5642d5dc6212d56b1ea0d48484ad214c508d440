@@ -1,0 +1,20 @@
+## Intent & Decisions
+Preserve withdrawal of readiness and refuse admission after a CUDA fault.
+
+## Actions & Verification
+A controlled CPU interleaving of the Rust admission guard released a held lock immediately after publishing a fault and immediately before a new lock attempt. Before the change it admitted the request. After the change it returned 503. Loading, idle and busy paths still returned 503, 200 and 429. Cargo fmt, Clippy and 27 Rust tests passed.
+
+## Errors & Mistakes
+The original guard sampled availability before the lock attempt, leaving the failure window. The first isolated reproducer put a block directly before a let-else clause. Parentheses allowed the harness to compile.
+
+## Attempts & Outcomes
+The reproduction extracted the handler guard, substituted a standard library mutex for Tokio and used a unit value for the session. It tests ordering. No GPU fault was injected.
+
+## Findings & Constraints
+The worker stores the failure with release ordering before dropping its guard. Acquire a guard or observe contention, then read availability with acquire ordering. An absent session still returns 503.
+
+## Relevant Files & Commits
+0739ff3 introduced device failure handling and exclusive admission. src/chat.rs distinguishes disconnects and invalid output from device faults.
+
+## Open Questions
+None
