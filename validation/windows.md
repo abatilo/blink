@@ -1,10 +1,11 @@
 # Test the context window
 
-Blink returned exactly the requested ID on all 100 retrieval prompts
-at a total budget of 131,072 tokens. All 20 one-token overflow requests
-were rejected. All 20 fresh sessions returned the expected result.
-With weights resident, the median time to the first visible answer
-was 26.73 seconds. The pilot had a delivery failure, documented below.
+Blink returned the exact build ID on all 100 retrieval prompts at
+131,072 tokens and all 100 at 262,144. All four two-file lookups
+passed at each budget after the relay fix. Each budget includes the
+answer. The median time to first text with weights resident rose
+from 26.73 to 54.69 seconds. The pilot delivery failure and the two
+shorter prompts that failed the formatting check appear below.
 
 The main retrieval series used the [same published build](https://github.com/abatilo/blink/commit/0208cb735a4c61cc110422ce87fd8ee1d35f4ac8)
 and the [client with the relay exit check](https://github.com/abatilo/blink/tree/548a9d852bdce6ed97d3c668977ca15c79d7a994/client).
@@ -33,6 +34,7 @@ budget. Each sequence starts with zero cached tokens.
 | Total budget | Distractors | Correct at 5% | 25% | 50% | 75% | 95% | Total correct |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 131,072 | 5,953 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 100/100 |
+| 262,144 | 11,911 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 100/100 |
 
 The target per window is at least 99 of 100 correct, including all
 20 at 95%. For each seed, the client also asks for one token beyond
@@ -51,6 +53,7 @@ observations for even samples. The 90th percentile uses nearest rank.
 | Budget | Median first text, s | 90th percentile, s | Median complete, s | Median prompt, s | Prompt tokens/s | Decode tokens/s |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 131,072 | 26.73 | 26.76 | 27.39 | 25.73 | 5,094 | 44.4 |
+| 262,144 | 54.69 | 54.78 | 55.35 | 53.65 | 4,885 | 42.6 |
 
 Each rate is the median of the individual trial rates. We divided
 the prompt length by the time the server took to process it. The decode rate
@@ -64,6 +67,7 @@ The longest client gap between visible fragments appears in the
 | Budget | Sandboxes | Overflows rejected | Fresh checks passed | Cache, GiB | Peak host, GiB | GPU samples | Highest sample, MiB | Free at sample |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 131,072 | 3 | 20 | 20 | 2.81 | 0.88 | 360 | 38,897 | 60.3% |
+| 262,144 | 5 | 20 | 20 | 5.62 | 0.77 | 360 | 41,905 | 57.2% |
 
 The [sandbox records](context-usage.csv) cover the main series. They
 give the host memory peak from
@@ -88,6 +92,7 @@ The same strict answer rule applies.
 | 8,192 | Pass | 2.54 | 3.20 | None |
 | 32,768 | Fail | 7.55 | 8.37 | None |
 | 131,072 | Pass | 27.24 | 27.88 | 3/3 |
+| 262,144 | Pass | 56.00 | 56.66 | 3/3 |
 
 The first 512-token request hit the output limit. The harness discarded
 the answer and did not save the client times. A replay returned the
