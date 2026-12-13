@@ -53,3 +53,18 @@ docker run --rm -i --gpus 1 "ghcr.io/abatilo/blink@$DIGEST" score < ids.jsonl > 
 python3 validation/compare.py reference.jsonl blink.jsonl > agreement.json
 jq 'del(.disagreements)' agreement.json
 ```
+
+## Inspect generated tokens
+
+Use `blink decode` on the generated tokens from either engine. Supply
+one JSON object per line with `ids` and, for function calls, the original
+`tools` array. Include the terminal token. The decoder uses the same
+UTF-8 handling, reasoning filter and argument validation as chat.
+
+```sh
+echo '{"ids":[19,248046]}' | target/debug/blink decode
+```
+
+The output contains the text `4`, the finish reason `stop` and no calls.
+An unfinished turn returns no executable calls. A malformed sequence
+produces an error for that row so that later trials can still be scored.

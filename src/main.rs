@@ -35,6 +35,7 @@ fn main() -> Result<()> {
         _ if !options.is_empty() => bail!("unexpected arguments"),
         "--version" => println!(concat!("blink ", env!("CARGO_PKG_VERSION"))),
         "encode" => tokenizer::encode_input()?,
+        "decode" => predict::decode()?,
         "index" => checkpoint::index()?,
         "check" => gpu::Device::open()?.check()?,
         "standby" => loop {
