@@ -61,6 +61,12 @@ struct Cache {
     BF index[128];
 };
 
+struct ExpandedLayer {
+    static constexpr int input_tiles = (12352 / 16) * (2048 / 16);
+    uint4 input[input_tiles * 32];
+    uint4 output[(2048 / 16) * (4096 / 16) * 32];
+};
+
 struct Run {
     const Model *model;
     Row *rows;
@@ -76,6 +82,7 @@ struct Run {
     int stage;
     int outputs;
     int *predictions;
+    const ExpandedLayer *expanded;
 
     __device__ const Layer &block() const { return model->layers[layer]; }
     __device__ int recurrent() const { return layer - layer / 4; }
@@ -88,11 +95,12 @@ struct Run {
     }
 };
 
-static_assert(sizeof(Run) == 88);
+static_assert(sizeof(Run) == 96);
 extern "C" __global__ void workspace_sizes(unsigned long long *sizes) {
     sizes[0] = sizeof(Row);
     sizes[1] = sizeof(History);
     sizes[2] = sizeof(Cache);
+    sizes[3] = sizeof(ExpandedLayer);
 }
 
 __device__ float rounded(float value) {

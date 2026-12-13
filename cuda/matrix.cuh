@@ -62,50 +62,151 @@ __device__ unsigned pair_word(const BF *data) {
     return word(reinterpret_cast<const Byte *>(data));
 }
 
+struct Projection {
+    Matrix matrix;
+    int first;
+};
+
+__device__ Projection input_projection(const Model *model, int layer, int first) {
+    const auto &matrices = model->layers[layer].attention.projections;
+    if (first < 8192) {
+        return {matrices[0], first};
+    }
+    if (layer % 4 == 3) {
+        if (first < 9216) {
+            return {matrices[1 + (first - 8192) / 512], first % 512};
+        }
+        return {matrices[3], first - 9216};
+    }
+    if (first < 12288) {
+        return {matrices[1], first - 8192};
+    }
+    return {matrices[2 + (first - 12288) / 32], first % 32};
+}
+
 template<int Columns>
-__device__ Accumulator multiply_mx(Matrix weights, int first, const BF *input) {
+__device__ uint4 expand_fragment(Matrix matrix, int first, int column) {
     int lane = threadIdx.x % 32;
     int row = first + lane / 4;
+    int offset = column + (lane % 4) * 2;
+    const Byte *data = matrix.data + row * Columns + offset;
+    int group = (row * Columns + column) / 32;
+    float lower = decode_scale(matrix.scales[group]);
+    float upper = decode_scale(matrix.scales[group + 8 * Columns / 32]);
+    return make_uint4(scaled_pair(data, lower), scaled_pair(data + 8 * Columns, upper),
+                      scaled_pair(data + 8, lower), scaled_pair(data + 8 * Columns + 8, upper));
+}
+
+extern "C" __global__ void prepare_projections(const Model *model, ExpandedLayer *layers) {
+    int layer = blockIdx.y;
+    int tile = warp_row();
+    int lane = threadIdx.x % 32;
+    if (tile < ExpandedLayer::input_tiles) {
+        int first = tile / 128 * 16;
+        if (layer % 4 == 3 && first >= 9856) {
+            return;
+        }
+        Projection projection = input_projection(model, layer, first);
+        layers[layer].input[tile * 32 + lane] =
+            expand_fragment<2048>(projection.matrix, projection.first, tile % 128 * 16);
+    } else {
+        tile -= ExpandedLayer::input_tiles;
+        Matrix matrix = model->layers[layer].attention.projections[4];
+        layers[layer].output[tile * 32 + lane] =
+            expand_fragment<4096>(matrix, tile / 256 * 16, tile % 256 * 16);
+    }
+}
+
+extern "C" __global__ void verify_projections(const Model *model, const ExpandedLayer *layers, int *invalid) {
+    int layer = blockIdx.y;
+    bool output = blockIdx.x >= 12352;
+    int row = output ? blockIdx.x - 12352 : blockIdx.x;
+    if (!output && layer % 4 == 3 && row >= 9856) {
+        return;
+    }
+    Projection source = output ? Projection{model->layers[layer].attention.projections[4], row}
+                               : input_projection(model, layer, row);
+    int columns = output ? 4096 : 2048;
+    const uint4 *tiles = output ? layers[layer].output : layers[layer].input;
+    const BF *expanded = reinterpret_cast<const BF *>(tiles);
+    for (int column = threadIdx.x; column < columns; column += blockDim.x) {
+        int index = source.first * columns + column;
+        float scale = decode_scale(source.matrix.scales[index / 32]);
+        float value = decode_fp8(source.matrix.data[index]) * scale;
+        int tile = (row / 16) * (columns / 16) + column / 16;
+        int lane = (row % 8) * 4 + (column % 8) / 2;
+        int element = ((row % 16) / 8) * 2 + ((column % 16) / 8) * 4 + column % 2;
+        float actual = float(expanded[tile * 256 + lane * 8 + element]);
+        if (!isfinite(value) || actual != value) {
+            atomicMax(invalid, layer + 1);
+            return;
+        }
+    }
+}
+
+template<int Columns>
+__device__ Accumulator multiply_dense(const uint4 *weights, const BF *input) {
+    int lane = threadIdx.x % 32;
     Accumulator product = {};
-    #pragma unroll 4
+    #pragma unroll 8
     for (int column = 0; column < Columns; column += 16) {
         int offset = column + (lane % 4) * 2;
-        const Byte *data = weights.data + row * Columns + offset;
-        int group = (row * Columns + column) / 32;
-        float lower = decode_scale(weights.scales[group]);
-        float upper = decode_scale(weights.scales[group + 8 * Columns / 32]);
+        uint4 fragment = weights[2 * column + lane];
         asm volatile(
             "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
             "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
             : "+f"(product.values[0]), "+f"(product.values[1]), "+f"(product.values[2]), "+f"(product.values[3])
-            : "r"(scaled_pair(data, lower)), "r"(scaled_pair(data + 8 * Columns, upper)),
-              "r"(scaled_pair(data + 8, lower)), "r"(scaled_pair(data + 8 * Columns + 8, upper)),
+            : "r"(fragment.x), "r"(fragment.y), "r"(fragment.z), "r"(fragment.w),
               "r"(pair_word(input + offset)), "r"(pair_word(input + offset + 8)));
     }
     return product;
 }
 
-template<int Columns, int Width>
-__device__ void project(Run run, int projection, int first, BF (Row::*source)[Columns],
-                        BF (Row::*target)[Width], int base = 0) {
+template<int Columns>
+__device__ void project(Run run) {
     int lane = threadIdx.x % 32;
+    int first = warp_row() * 16;
     int start = blockIdx.y * 8;
     int token = min(start + lane / 4, run.count - 1);
-    Matrix matrix = run.block().attention.projections[projection];
-    Accumulator result = multiply_mx<Columns>(matrix, first, run.rows[token].*source);
+    const auto &weights = run.expanded[run.layer];
+    const BF *input = Columns == 2048 ? run.rows[token].input : run.rows[token].attended;
+    const uint4 *tiles = Columns == 2048 ? weights.input : weights.output;
+    Accumulator result = multiply_dense<Columns>(tiles + first * (Columns / 8), input);
     #pragma unroll
     for (int index = 0; index < 4; ++index) {
         int destination = start + 2 * (lane % 4) + index % 2;
         if (destination < run.count) {
-            int channel = base + first + lane / 4 + (index / 2) * 8;
-            (run.rows[destination].*target)[channel] = result.values[index];
+            int channel = first + lane / 4 + (index / 2) * 8;
+            Row &row = run.rows[destination];
+            if constexpr (Columns == 4096) {
+                row.output[channel] = result.values[index];
+            } else if (channel < 8192) {
+                row.query[channel] = result.values[index];
+            } else if (channel < 12288) {
+                row.extra[channel - 8192] = result.values[index];
+            } else {
+                row.parameters[channel - 12288] = result.values[index];
+            }
         }
     }
+}
+
+extern "C" __global__ void project_input(Run run) {
+    project<2048>(run);
+}
+
+extern "C" __global__ void project_output(Run run) {
+    project<4096>(run);
 }
 
 extern "C" __global__ void check_mx(const Byte *weights, const BF *input, float *values) {
     int lane = threadIdx.x;
     Matrix matrix = {weights, weights + 16 * 128};
-    Accumulator result = multiply_mx<128>(matrix, 0, input + (lane / 4) * 128);
+    __shared__ uint4 fragments[8 * 32];
+    for (int tile = 0; tile < 8; ++tile) {
+        fragments[tile * 32 + lane] = expand_fragment<128>(matrix, 0, tile * 16);
+    }
+    __syncwarp();
+    Accumulator result = multiply_dense<128>(fragments, input + (lane / 4) * 128);
     store_check(result, values);
 }

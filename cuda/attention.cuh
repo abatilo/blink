@@ -2,18 +2,6 @@
 #include "matrix.cuh"
 #include <cub/block/block_scan.cuh>
 
-extern "C" __global__ void attention_project(Run run) {
-    int output = warp_row() * 16;
-    if (output < 8192) {
-        project(run, 0, output, &Row::input, &Row::query);
-    } else if (output < 9216) {
-        int head = (output - 8192) / 512;
-        project(run, 1 + head, output % 512, &Row::input, &Row::extra, head * 512);
-    } else {
-        project(run, 3, output - 9216, &Row::input, &Row::extra, 1024);
-    }
-}
-
 template<int Width>
 __device__ BF rotary(float value, const BF *norm, int position) {
     int column = threadIdx.x;

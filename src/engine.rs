@@ -58,9 +58,10 @@ struct Run {
     stage: u32,
     outputs: u32,
     predictions: u64,
+    expanded: u64,
 }
 
-const _: () = assert!(size_of::<Run>() == 88);
+const _: () = assert!(size_of::<Run>() == 96);
 unsafe impl DeviceRepr for Run {}
 
 #[derive(Default)]
@@ -81,6 +82,7 @@ impl Profile {
 pub struct Engine {
     device: Device,
     weights: Weights,
+    expanded: CudaSlice<u8>,
     rows: CudaSlice<u8>,
     history: CudaSlice<u8>,
     cache: CudaSlice<u8>,
@@ -93,9 +95,9 @@ pub struct Engine {
     count: usize,
 }
 
-fn workspace(device: &Device) -> Result<[usize; 3]> {
+fn workspace(device: &Device) -> Result<[usize; 4]> {
     let kernel = device.module.load_function("workspace_sizes")?;
-    let mut sizes = device.stream.alloc_zeros::<u64>(3)?;
+    let mut sizes = device.stream.alloc_zeros::<u64>(4)?;
     let config = LaunchConfig {
         grid_dim: (1, 1, 1),
         block_dim: (1, 1, 1),
@@ -118,7 +120,53 @@ fn workspace(device: &Device) -> Result<[usize; 3]> {
         numbers[0] as usize,
         numbers[1] as usize,
         numbers[2] as usize,
+        numbers[3] as usize,
     ])
+}
+
+fn expand_weights(device: &Device, weights: &Weights, layer_size: usize) -> Result<CudaSlice<u8>> {
+    let kernel = device.module.load_function("prepare_projections")?;
+    let mut expanded = unsafe { device.stream.alloc::<u8>(40 * layer_size)? };
+    ensure!(
+        layer_size.is_multiple_of(4096),
+        "unaligned projection tiles"
+    );
+    let config = LaunchConfig {
+        grid_dim: ((layer_size / 4096) as u32, 40, 1),
+        block_dim: (256, 1, 1),
+        shared_mem_bytes: 0,
+    };
+    unsafe {
+        device
+            .stream
+            .launch_builder(&kernel)
+            .arg(&weights.pointers)
+            .arg(&mut expanded)
+            .launch(config)?;
+    }
+    let verify = device.module.load_function("verify_projections")?;
+    let mut invalid = device.stream.alloc_zeros::<i32>(1)?;
+    let config = LaunchConfig {
+        grid_dim: (12352 + 2048, 40, 1),
+        ..config
+    };
+    unsafe {
+        device
+            .stream
+            .launch_builder(&verify)
+            .arg(&weights.pointers)
+            .arg(&expanded)
+            .arg(&mut invalid)
+            .launch(config)?;
+    }
+    let error = device.stream.clone_dtoh(&invalid)?;
+    device.stream.synchronize()?;
+    ensure!(
+        error[0] == 0,
+        "invalid expanded projection in layer {}",
+        error[0] - 1
+    );
+    Ok(expanded)
 }
 
 impl Engine {
@@ -129,7 +177,14 @@ impl Engine {
             chunk,
         } = config;
         let (device, weights) = loader::load(load)?;
-        let [row_size, history_size, entry_size] = workspace(&device)?;
+        let [row_size, history_size, entry_size, layer_size] = workspace(&device)?;
+        let start = std::time::Instant::now();
+        let expanded = expand_weights(&device, &weights, layer_size)?;
+        eprintln!(
+            "expanded_bytes={} expansion={:.5}",
+            expanded.len(),
+            start.elapsed().as_secs_f64()
+        );
         let stream = &device.stream;
         let rows = stream.alloc_zeros(chunk * row_size)?;
         let history = stream.alloc_zeros(history_size)?;
@@ -148,6 +203,7 @@ impl Engine {
         Ok(Self {
             device,
             weights,
+            expanded,
             rows,
             history,
             cache,
@@ -183,7 +239,7 @@ impl Engine {
         let tokens = match name {
             "recurrence" | "recurrent_history" | "phrase_history" | "group_experts" => 1,
             "vocabulary" | "choose_token" => run.outputs,
-            "attention_project" | "recurrent_project" | "project_output" => run.count.div_ceil(8),
+            "project_input" | "project_output" => run.count.div_ceil(8),
             "expert_up" | "expert_down" => (8 * run.count).min(run.count + 224),
             _ => run.count,
         };
@@ -236,6 +292,7 @@ impl Engine {
             stage: 0,
             outputs: outputs as u32,
             predictions: self.predictions.device_ptr(stream).0,
+            expanded: self.expanded.device_ptr(stream).0,
         };
         self.launch("embed", run, 32, 256)?;
         for layer in 0..40 {
@@ -250,7 +307,7 @@ impl Engine {
             }
             self.mix(run)?;
             if layer % 4 == 3 {
-                self.launch("attention_project", run, 154, 128)?;
+                self.launch("project_input", run, 154, 128)?;
                 self.launch("attention_cache", run, 18, 256)?;
                 self.launch("index_keys", run, 5, 128)?;
                 let groups = (run.start + run.count) / 4;
@@ -260,7 +317,7 @@ impl Engine {
                 }
                 self.launch("attention", run, 16, 256)?;
             } else {
-                self.launch("recurrent_project", run, 193, 128)?;
+                self.launch("project_input", run, 193, 128)?;
                 self.launch("recurrent_filter", run, 64, 128)?;
                 self.launch("recurrent_history", run, 32, 256)?;
                 self.launch("recurrence", run, 512, 256)?;

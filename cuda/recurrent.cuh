@@ -1,18 +1,6 @@
 #pragma once
 #include "matrix.cuh"
 
-extern "C" __global__ void recurrent_project(Run run) {
-    int output = warp_row() * 16;
-    if (output < 8192) {
-        project(run, 0, output, &Row::input, &Row::query);
-    } else if (output < 12288) {
-        project(run, 1, output - 8192, &Row::input, &Row::extra);
-    } else {
-        int parameter = (output - 12288) / 32;
-        project(run, 2 + parameter, output % 32, &Row::input, &Row::parameters, parameter * 32);
-    }
-}
-
 extern "C" __global__ void recurrent_filter(Run run) {
     int token = blockIdx.y;
     Row &row = run.rows[token];
@@ -109,8 +97,4 @@ extern "C" __global__ void recurrent_gate(Run run) {
     float inverse = rms_inverse<128>(row.attended + blockIdx.x * 128);
     float norm = float(run.block().attention.parameters[1][threadIdx.x]);
     row.attended[index] = recurrent_value(value * inverse, norm, float(row.extra[index]));
-}
-
-extern "C" __global__ void project_output(Run run) {
-    project(run, 4, warp_row() * 16, &Row::attended, &Row::output);
 }
