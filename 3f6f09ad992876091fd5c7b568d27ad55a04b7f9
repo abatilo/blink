@@ -1,0 +1,20 @@
+## Intent & Decisions
+Measure 100 public coding tasks and 100 synthetic function tasks. Every engine sees the same 300 verified histories, greedy decoding and token budgets.
+
+## Actions & Verification
+All 300 prompts match Qwen's Python encoder. Ruff passed. With the locked runtime all 100 canonical solutions passed and all 104 negative controls failed. Replaying canonical tokens through both arms scored 100/100 in both suites and zero difference.
+
+## Errors & Mistakes
+The first harness missed helpers for four reference problems. A four billion fuel limit also rejected one valid answer. A 512 token budget clipped the 543 token canonical answer on task 81. Corrected these before testing any candidate.
+
+## Attempts & Outcomes
+The fuel budget now permits every reference solution. All generated code stays inside the isolated interpreter. Each tool task has a separate conditional second turn to avoid giving models different prompts.
+
+## Findings & Constraints
+Use a common output parser, checksummed assets and a predetermined set of public inputs. Bootstrap intervals describe the task set. Perfect agreement in a small sample cannot prove population equivalence.
+
+## Relevant Files & Commits
+7a7563a added the common offline decoder. See src/output.rs for token handling and client/probe.py for live tool turns.
+
+## Open Questions
+Actual pass rates, disagreement examples and transfer to more diverse workloads remain to be measured.
