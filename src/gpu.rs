@@ -32,7 +32,7 @@ impl Device {
 
     pub fn check(&self) -> Result<()> {
         let kernel = self.module.load_function("check_formats")?;
-        let mut output = self.stream.alloc_zeros::<f32>(32)?;
+        let mut output = self.stream.alloc_zeros::<f32>(48)?;
         let config = LaunchConfig {
             grid_dim: (1, 1, 1),
             block_dim: (16, 1, 1),
@@ -58,10 +58,15 @@ impl Device {
                 values[index + 16] == base * (1.0 + (index % 8) as f32 / 8.0),
                 "MXFP8 mismatch at {index}"
             );
+            let expected = 0.5 / (1.0 + (8.0 - index as f32).exp());
+            ensure!(
+                (values[index + 32] - expected).abs() < 1e-6,
+                "recurrent sigmoid mismatch at {index}"
+            );
         }
         let (free, total) = self.context.mem_get_info()?;
         println!(
-            "{} sm_120 free_bytes={free} total_bytes={total} nvfp4=ok mxfp8=ok",
+            "{} sm_120 free_bytes={free} total_bytes={total} nvfp4=ok mxfp8=ok recurrent_gate=ok",
             self.context.name()?
         );
         Ok(())

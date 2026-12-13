@@ -14,10 +14,13 @@ __device__ float decode_scale(Byte exponent) {
     return __uint_as_float(unsigned(exponent) << 23);
 }
 
+#include "recurrent.cuh"
+
 extern "C" __global__ void check_formats(float *output) {
     int code = threadIdx.x;
     output[code] = decode_fp4(code) * decode_fp8(0x40) * 0.25f;
     output[16 + code] = decode_fp8(0x38 + code) * decode_scale(126);
+    output[32 + code] = recurrent_value(1.0f, 0.5f, float(code - 8));
 }
 
 extern "C" __global__ void check_weights(const Model *model, int *invalid) {
@@ -41,6 +44,5 @@ extern "C" __global__ void check_weights(const Model *model, int *invalid) {
 
 #include "residual.cuh"
 #include "experts.cuh"
-#include "recurrent.cuh"
 #include "phrase.cuh"
 #include "attention.cuh"

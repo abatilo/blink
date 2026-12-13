@@ -107,13 +107,17 @@ extern "C" __global__ void recurrence(Run run) {
     }
 }
 
+__device__ float recurrent_value(float normalized, float weight, float gate) {
+    return rounded(rounded(normalized) * weight) * sigmoid(gate);
+}
+
 extern "C" __global__ void recurrent_gate(Run run) {
     Row &row = run.rows[blockIdx.y];
     int index = blockIdx.x * 128 + threadIdx.x;
     float value = float(row.attended[index]);
     float inverse = rsqrtf(sum_block<128>(value * value) / 128 + 1e-6f);
     float norm = float(run.block().attention.parameters[1][threadIdx.x]);
-    row.attended[index] = rounded(rounded(value * inverse) * norm) * silu(float(row.extra[index]));
+    row.attended[index] = recurrent_value(value * inverse, norm, float(row.extra[index]));
 }
 
 extern "C" __global__ void project_output(Run run) {
