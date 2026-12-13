@@ -1,0 +1,20 @@
+## Intent & Decisions
+Preserve the PyTorch reduction order of the query and key unit vectors. Leave RMS normalization for contiguous activations unchanged.
+
+## Actions & Verification
+Three recurrent layers had exact final state and output when fed the normalized PyTorch vectors in a 256-token isolation test. Compared the strided sum to the contiguous one on ten sequences of 1,000 positions. A four-step chain across 32 lanes then a warp reduction matched all sampled sums. The local SM120a compiler, Clippy, formatter and 27 tests passed.
+
+## Errors & Mistakes
+The previous experiment used contiguous squared values. Actual convolution output has the time axis contiguous. With the actual strides, 53,843 sums of 160,000 differed in a synthetic test.
+
+## Attempts & Outcomes
+On the previous image only the first 128-element reduction flow changed enough to shift later state. The isolated state update itself matched every element after correcting its inputs.
+
+## Findings & Constraints
+The check adds two unit squares to 4096 squared. The two units have to combine before the larger contribution for the GPU to return 16,777,218. Pack and norm checks exercise independent paths.
+
+## Relevant Files & Commits
+ee7d3a1 corrected the state update itself. 7ecf8cf supplied the diagnostic GPU module. validation/reference.py preserves the strided convolution result.
+
+## Open Questions
+Run the new device check and all fixed histories. The narrow projection and sparse attention paths need independent investigation.
