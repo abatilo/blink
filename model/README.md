@@ -11,7 +11,7 @@ cargo run --locked --release -- index > /tmp/blink-sha256.txt
 xxd -r -p /tmp/blink-sha256.txt | cmp - model/sha256.bin
 ```
 
-A successful comparison prints nothing. The 2,002 digests cover 33,421,621,788 bytes. A 64 MiB HTTP request can carry four complete blocks. The final block of each span can be shorter.
+A successful comparison prints nothing. The 2,002 digests cover 33,421,621,788 bytes. A 128 MiB HTTP request can carry eight complete blocks. The final block of each span can be shorter.
 
 ## Verify the GPU layout
 
@@ -27,7 +27,7 @@ The generator checks header digests, duplicate names, bounds, shapes, types and 
 
 Run `/blink load` inside the image for the direct path. Run `/blink load --file` to stage the same bytes in a temporary file before copying them to the GPU. The file path needs at least 34 GB of writable temporary space. Both commands copy the complete payload back from GPU memory for a second hash check after reporting load time.
 
-Use `--workers=32`, `--range-mib=64` and `--slot-mib=8` to reproduce the initial configuration. The direct path uses 256 MiB of pinned host buffers. Smaller buffers can transfer a partial block before its hash is available. A failed check discards the attempt before the model becomes usable.
+The [transfer measurements](transfer.md) use `--workers=32`, `--range-mib=128` and `--slot-mib=8` for the file comparison. These are the defaults. Use `--range-mib=64` for the original configuration. The direct path uses 256 MiB of pinned host buffers. Smaller buffers can transfer a partial block before its hash is available. A failed check discards the attempt before the model becomes usable.
 
 ## Check the tokenizer
 

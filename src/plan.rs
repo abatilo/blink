@@ -23,7 +23,7 @@ impl Settings {
     pub fn parse(arguments: &[String]) -> Result<Self> {
         let mut options = Self {
             workers: 32,
-            range: 64 * MIB,
+            range: 128 * MIB,
             slot: 8 * MIB,
             storage: Storage::Direct,
         };
@@ -172,6 +172,7 @@ mod tests {
 
     #[test]
     fn pool_is_bounded_and_requests_start_on_hash_boundaries() {
+        assert!(Settings::parse(&["--range-mib=64".into(), "--slot-mib=128".into()]).is_err());
         for flag in [
             "--workers=0",
             "--workers=65",
@@ -179,7 +180,7 @@ mod tests {
             "--range-mib=20",
             "--slot-mib=0",
             "--slot-mib=3",
-            "--slot-mib=128",
+            "--slot-mib=256",
         ] {
             assert!(Settings::parse(&[flag.into()]).is_err(), "{flag}");
         }
