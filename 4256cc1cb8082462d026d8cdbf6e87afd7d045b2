@@ -1,0 +1,20 @@
+## Intent & Decisions
+Use the checkpoint tokenizer without remote code at startup. Match reasoning effort off for text, tool schemas and tool results.
+
+## Actions & Verification
+Generated five synthetic reference transcripts with the pinned Qwen4ChatEncoder and tiktoken. The encode command reproduced all 37, 30, 43, 185 and 236 token IDs. Nine Rust tests, formatting, Clippy and Hadolint passed. The preceding transfer fix passed a 33421621788 byte GPU readback.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Length-prefixed ranks fit in 2097879 bytes and preserve byte-level decoding. The longest source token has 128 bytes.
+
+## Findings & Constraints
+Preserve JSON property order and the reference spacing in tool schemas. Never allow control tokens in ordinary user text. The upstream license and description of the changes travel with the vocabulary.
+
+## Relevant Files & Commits
+ddf0416 accepts token IDs. model/README.md explains how to check the vocabulary and fixtures.
+
+## Open Questions
+Validate streamed tool output and response parsing with a real client.
