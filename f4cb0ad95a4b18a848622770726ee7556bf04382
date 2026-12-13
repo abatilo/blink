@@ -1,0 +1,20 @@
+## Intent & Decisions
+Replace scalar BF16 sums with hardware matrix operations and share the same path for one token and each partial tile.
+
+## Actions & Verification
+Built the SM120a module locally. Cargo formatting, Clippy and 23 tests passed. The previous 2c99828 image matched 3a295f1 on 10,000 teacher-forced positions and ten generation probes including their initial logits. The two GPU sandboxes terminated.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Preparing attention weights in 2c99828 cost 8 milliseconds and about 2.69 GB of memory. Prompt time fell from 4.144 to 3.274 seconds for 8,192 tokens. Two residual mixing kernels then accounted for about 28 percent of the profiled time.
+
+## Findings & Constraints
+Keep matrices in BF16 without another expansion. Repeat rows of one-row and four-row weights within a tile. Store each real output only once. The hardware check compares the three row counts against CPU predictions.
+
+## Relevant Files & Commits
+2c99828 packs attention projections. 3a295f1 establishes the preceding rounding changes. The torch evaluator in validation/reference.py uses linear projections.
+
+## Open Questions
+Recheck hardware results, reference agreement and incremental latency. Scalar and hardware BF16 inner products can round differently.
