@@ -316,7 +316,8 @@ impl Engine {
                     self.launch("index_scores", run, groups.div_ceil(8), 256)?;
                     self.launch("select_groups", run, 1, 256)?;
                 }
-                self.launch("attention", run, 16, 256)?;
+                self.launch("attention_scores", run, 16, 256)?;
+                self.launch("attention_values", run, 2, 512)?;
             } else {
                 self.launch("project_input", run, 193, 128)?;
                 self.launch("recurrent_filter", run, 64, 128)?;

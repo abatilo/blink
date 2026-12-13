@@ -33,6 +33,7 @@ struct alignas(128) Row {
     int selected[512];
     Activations<2048> routed;
     Activations<512> down[8];
+    alignas(16) BF probabilities[16][2064];
 };
 
 struct ExpertTile {
@@ -56,9 +57,9 @@ struct History {
 };
 
 struct Cache {
-    BF key[512];
-    BF value[512];
-    BF index[128];
+    BF key[512][32];
+    BF value[512][32];
+    BF index[32][128];
 };
 
 struct ExpandedLayer {
@@ -89,7 +90,12 @@ struct Run {
 
     __device__ const Layer &block() const { return model->layers[layer]; }
     __device__ int recurrent() const { return layer - layer / 4; }
-    __device__ Cache &at(int position) const { return cache[(layer / 4) * capacity + position]; }
+    __device__ Cache &at(int position) const {
+        return cache[((layer / 4) * capacity + position) / 32];
+    }
+    __device__ BF *index_key(int position) const {
+        return at(position).index[position % 32];
+    }
     __device__ const Connection &connection() const {
         return stage == 0 ? block().attention_input : block().expert_input;
     }
@@ -102,7 +108,7 @@ static_assert(sizeof(Run) == 96);
 extern "C" __global__ void workspace_sizes(unsigned long long *sizes) {
     sizes[0] = sizeof(Row);
     sizes[1] = sizeof(History);
-    sizes[2] = sizeof(Cache);
+    sizes[2] = sizeof(Cache) / 32;
     sizes[3] = sizeof(ExpandedLayer);
 }
 

@@ -35,10 +35,10 @@ extern "C" __global__ void attention_cache(Run run) {
     } else {
         int column = (head - 16) * 256 + threadIdx.x;
         Cache &cache = run.at(position);
-        cache.key[column] = rotary<256>(float(row.extra[column]), attention.parameters[1], position);
-        cache.value[column] = row.extra[column + 512];
+        cache.key[column][position % 32] = rotary<256>(float(row.extra[column]), attention.parameters[1], position);
+        cache.value[column][position % 32] = row.extra[column + 512];
         if (column < 128) {
-            cache.index[column] = row.extra[column + 1536];
+            cache.index[position % 32][column] = row.extra[column + 1536];
         }
     }
 }
@@ -52,9 +52,9 @@ extern "C" __global__ void index_keys(Run run) {
     } else if (position % 4 == 3) {
         float sum = 0;
         for (int offset = 0; offset < 4; ++offset) {
-            sum += float(run.at(position - offset).index[threadIdx.x]);
+            sum += float(run.index_key(position - offset)[threadIdx.x]);
         }
-        run.at(position - 3).index[threadIdx.x] = rotary<128>(rounded(sum * 0.25f), attention.parameters[3], position - 3);
+        run.index_key(position - 3)[threadIdx.x] = rotary<128>(rounded(sum * 0.25f), attention.parameters[3], position - 3);
     }
 }
 
@@ -64,7 +64,7 @@ extern "C" __global__ void index_scores(Run run) {
     if (groups <= 512 || group >= groups) {
         return;
     }
-    const BF *key = run.at(group * 4).index;
+    const BF *key = run.index_key(group * 4);
     float score = 0;
     for (int head = 0; head < 4; ++head) {
         const BF *query = run.rows[blockIdx.y].extra + 1024 + head * 128;
@@ -145,21 +145,30 @@ __device__ int token_position(const Row &row, int tokens, int index) {
     return (tokens / 4) * 4 + index - 2048;
 }
 
-extern "C" __global__ void attention(Run run) {
+__device__ int attention_length(int tokens) {
+    return min(tokens / 4, 512) * 4 + tokens % 4;
+}
+
+extern "C" __global__ void attention_scores(Run run) {
     int head = blockIdx.x;
     Row &row = run.rows[blockIdx.y];
     int tokens = run.start + blockIdx.y + 1;
-    int length = min(tokens / 4, 512) * 4 + tokens % 4;
-    int start = (head / 8) * 256;
-    BF *query = row.query + head * 512;
+    int length = attention_length(tokens);
+    int base = (head / 8) * 256;
+    const BF *query = row.query + head * 512;
     __shared__ float scores[2052];
     float maximum = -CUDART_INF_F;
-    for (int index = threadIdx.x / 32; index < length; index += 8) {
-        const auto &entry = run.at(token_position(row, tokens, index));
-        float score = dot_bf(entry.key + start, query, 256) * 0.0625f;
-        if (leader()) {
-            scores[index] = score;
+    for (int index = threadIdx.x; index < length; index += 256) {
+        int position = token_position(row, tokens, index);
+        const Cache &entry = run.at(position);
+        float product = 0;
+        #pragma unroll 32
+        for (int column = 0; column < 256; ++column) {
+            float key = float(entry.key[base + column][position % 32]);
+            product += key * float(query[column]);
         }
+        float score = product * 0.0625f;
+        scores[index] = score;
         maximum = fmaxf(score, maximum);
     }
     using Reduce = cub::BlockReduce<float, 256>;
@@ -170,17 +179,66 @@ extern "C" __global__ void attention(Run run) {
         peak = best;
     }
     __syncthreads();
-    float total = 0;
     for (int index = threadIdx.x; index < length; index += 256) {
         scores[index] = expf(scores[index] - peak);
-        total += scores[index];
     }
-    float inverse = 1.0f / sum_block<256>(total);
-    float value = 0;
-    for (int index = 0; index < length; ++index) {
-        const auto &entry = run.at(token_position(row, tokens, index));
-        value += float(entry.value[start + threadIdx.x]) * rounded(scores[index] * inverse);
+    __syncthreads();
+    __shared__ float total;
+    if (threadIdx.x < 32) {
+        float sum = 0;
+        for (int index = threadIdx.x; index < length; index += 32) {
+            sum += scores[index];
+        }
+        float denominator = sum_warp(sum);
+        if (threadIdx.x == 0) {
+            total = denominator;
+        }
     }
-    float gate = rounded(sigmoid(float(query[threadIdx.x + 256])));
-    row.attended[head * 256 + threadIdx.x] = rounded(value) * gate;
+    __syncthreads();
+    int padded = (length + 15) / 16 * 16;
+    for (int index = threadIdx.x; index < padded; index += 256) {
+        row.probabilities[head][index] = index < length ? scores[index] / total : 0.0f;
+    }
+}
+
+__device__ uint2 value_pairs(Run run, const Row &row, int tokens, int index, int channel) {
+    int length = attention_length(tokens);
+    if (index >= length) {
+        return make_uint2(0, 0);
+    }
+    int position = token_position(row, tokens, index);
+    const auto &values = run.at(position).value;
+    const BF *lower = values[channel] + position % 32;
+    const BF *upper = values[channel + 8] + position % 32;
+    if (index + 1 == length) {
+        return make_uint2(__bfloat16_as_ushort(*lower), __bfloat16_as_ushort(*upper));
+    }
+    return make_uint2(pair_word(lower), pair_word(upper));
+}
+
+extern "C" __global__ void attention_values(Run run) {
+    Row &row = run.rows[blockIdx.y];
+    int tokens = run.start + blockIdx.y + 1;
+    int length = attention_length(tokens);
+    int lane = threadIdx.x % 32;
+    int first = (threadIdx.x / 32) * 16;
+    int base = blockIdx.x * 256;
+    int head = blockIdx.x * 8;
+    const BF *probabilities = row.probabilities[head + lane / 4];
+    int channel = base + first + lane / 4;
+    Accumulator result = {};
+    for (int column = 0; column < length; column += 16) {
+        int index = column + 2 * (lane % 4);
+        uint2 lower = value_pairs(run, row, tokens, index, channel);
+        uint2 upper = value_pairs(run, row, tokens, index + 8, channel);
+        uint4 fragment = make_uint4(lower.x, lower.y, upper.x, upper.y);
+        accumulate(result, fragment, probabilities + index);
+    }
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int target = head + (lane % 4) * 2 + index % 2;
+        int output = first + lane / 4 + (index / 2) * 8;
+        float gate = rounded(sigmoid(float(row.query[target * 512 + 256 + output])));
+        row.attended[target * 256 + output] = rounded(result.values[index]) * gate;
+    }
 }

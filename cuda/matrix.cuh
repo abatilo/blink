@@ -183,6 +183,15 @@ __device__ uint4 fragment_at(const uint4 *weights, int column) {
     return weights[2 * column + threadIdx.x % 32];
 }
 
+__device__ void accumulate(Accumulator &product, uint4 fragment, const BF *input) {
+    asm volatile(
+        "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
+        "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+        : "+f"(product.values[0]), "+f"(product.values[1]), "+f"(product.values[2]), "+f"(product.values[3])
+        : "r"(fragment.x), "r"(fragment.y), "r"(fragment.z), "r"(fragment.w),
+          "r"(pair_word(input)), "r"(pair_word(input + 8)));
+}
+
 template<int Columns, int Rows = 16, class Weight>
 __device__ Accumulator multiply_dense(const Weight *weights, const BF *input) {
     int lane = threadIdx.x % 32;
@@ -191,12 +200,7 @@ __device__ Accumulator multiply_dense(const Weight *weights, const BF *input) {
     for (int column = 0; column < Columns; column += 16) {
         int offset = column + (lane % 4) * 2;
         uint4 fragment = fragment_at<Columns, Rows>(weights, column);
-        asm volatile(
-            "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
-            "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
-            : "+f"(product.values[0]), "+f"(product.values[1]), "+f"(product.values[2]), "+f"(product.values[3])
-            : "r"(fragment.x), "r"(fragment.y), "r"(fragment.z), "r"(fragment.w),
-              "r"(pair_word(input + offset)), "r"(pair_word(input + offset + 8)));
+        accumulate(product, fragment, input + offset);
     }
     return product;
 }
