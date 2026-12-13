@@ -35,7 +35,9 @@ impl Weights {
                 .arg(&mut invalid)
                 .launch(config)?
         };
-        let count = device.stream.clone_dtoh(&invalid)?[0];
+        let counts = device.stream.clone_dtoh(&invalid)?;
+        device.stream.synchronize()?;
+        let count = counts[0];
         ensure!(count == 0, "invalid scale groups: {count}");
         Ok(())
     }
@@ -48,6 +50,7 @@ impl Weights {
                 .bytes
                 .slice(part.destination..part.destination + part.bytes);
             let bytes = device.stream.clone_dtoh(&view)?;
+            device.stream.synchronize()?;
             ensure!(
                 &Sha256::digest(&bytes)[..] == part.hash(0),
                 "device hash mismatch at {}",
@@ -124,16 +127,15 @@ impl Upload<'_> {
                 }
             }
             let begin = part.destination + position;
-            let mut bytes = self.bytes.lock().unwrap();
-            let mut destination = bytes.slice_mut(begin..begin + length);
-            if length == self.slot {
-                self.device.stream.memcpy_htod(buffer, &mut destination)?;
-            } else {
+            {
+                let mut bytes = self.bytes.lock().unwrap();
+                let mut destination = bytes.slice_mut(begin..begin + length);
                 self.device
                     .stream
                     .memcpy_htod(&chunk[..], &mut destination)?;
-                self.device.stream.synchronize()?;
             }
+            // cudarc only records the pinned buffer event in multi-stream mode.
+            self.device.stream.synchronize()?;
         }
         Ok(())
     }
@@ -153,7 +155,9 @@ pub fn load(settings: Settings) -> Result<(Device, Weights)> {
     let ready = start.elapsed().as_secs_f64();
     let bytes = unsafe { device.stream.alloc::<u8>(TEXT_BYTES)? };
     let base = bytes.device_ptr(&device.stream).0;
-    let pointers = device.stream.clone_htod(&plan::addresses(base)?)?;
+    let addresses = plan::addresses(base)?;
+    let pointers = device.stream.clone_htod(&addresses)?;
+    device.stream.synchronize()?;
     let upload = Upload {
         device: &device,
         bytes: Mutex::new(bytes),

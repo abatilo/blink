@@ -45,6 +45,7 @@ impl Device {
                 .launch(config)?
         };
         let values = self.stream.clone_dtoh(&output)?;
+        self.stream.synchronize()?;
         for index in 0..16 {
             let magnitude = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0][index % 8];
             let sign = if index < 8 { 1.0 } else { -1.0 };
