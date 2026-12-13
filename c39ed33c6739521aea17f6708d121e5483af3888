@@ -1,0 +1,20 @@
+## Intent & Decisions
+Use a blocking per-worker event to retain the upload barrier while limiting the wait to the worker's own copy.
+
+## Actions & Verification
+The full-stream barrier in 89693e2 passed direct GPU readback in a pilot. Formatting, Clippy and nine tests passed after the edit.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The full-stream pilot took 37.291 seconds for 33421621788 bytes. Transfer rate is sensitive to the host and network. Do not attribute that time to synchronization alone.
+
+## Findings & Constraints
+If recording an event fails, synchronize the stream before reporting the error so the slot stays live through the copy.
+
+## Relevant Files & Commits
+89693e2 documents the single-stream event behavior. The load command rechecks all blocks after transfer.
+
+## Open Questions
+Verify GPU readback and measure alternative buffer sizes in CI-built images.
