@@ -21,18 +21,23 @@ extern "C" __global__ void phrase_lookup(Run run) {
 }
 
 extern "C" __global__ void phrase_project(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int output = warp_row();
-    bool key = output < 8192;
-    if (!key) {
-        output -= 8192;
-    }
+    DenseTile tile;
+    bool key = tile.first < 8192;
     const auto &phrase = run.model->phrase;
     const BF *weights = key ? phrase.key : phrase.value;
-    float value = dot_bf(weights + output * 2048, row.input, 2048);
-    if (leader()) {
-        BF *target = key ? row.query : row.output;
-        target[output] = value;
+    if (!key) {
+        tile.first -= 8192;
+    }
+    const BF *input = run.rows[tile.source(run.count)].input;
+    Accumulator result = multiply_dense<2048>(weights + tile.first * 2048, input);
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int token = tile.destination(index);
+        if (token < run.count) {
+            Row &row = run.rows[token];
+            BF *target = key ? row.query : row.output;
+            target[tile.channel(index)] = result.values[index];
+        }
     }
 }
 

@@ -144,14 +144,28 @@ extern "C" __global__ void verify_projections(const Model *model, const Expanded
     }
 }
 
-template<int Columns>
-__device__ Accumulator multiply_dense(const uint4 *weights, const BF *input) {
+template<int Columns, int Rows>
+__device__ uint4 fragment_at(const BF *weights, int column) {
+    int lane = threadIdx.x % 32;
+    int offset = column + (lane % 4) * 2;
+    const BF *lower = weights + (lane / 4 % Rows) * Columns + offset;
+    const BF *upper = weights + ((lane / 4 + 8) % Rows) * Columns + offset;
+    return make_uint4(pair_word(lower), pair_word(upper), pair_word(lower + 8), pair_word(upper + 8));
+}
+
+template<int Columns, int Rows>
+__device__ uint4 fragment_at(const uint4 *weights, int column) {
+    return weights[2 * column + threadIdx.x % 32];
+}
+
+template<int Columns, int Rows = 16, class Weight>
+__device__ Accumulator multiply_dense(const Weight *weights, const BF *input) {
     int lane = threadIdx.x % 32;
     Accumulator product = {};
     #pragma unroll 8
     for (int column = 0; column < Columns; column += 16) {
         int offset = column + (lane % 4) * 2;
-        uint4 fragment = weights[2 * column + lane];
+        uint4 fragment = fragment_at<Columns, Rows>(weights, column);
         asm volatile(
             "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 "
             "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
@@ -162,21 +176,31 @@ __device__ Accumulator multiply_dense(const uint4 *weights, const BF *input) {
     return product;
 }
 
+struct DenseTile {
+    int first;
+    int start;
+    int lane;
+
+    __device__ DenseTile() : first(warp_row() * 16), start(blockIdx.y * 8), lane(threadIdx.x % 32) {}
+
+    __device__ int source(int count) const { return min(start + lane / 4, count - 1); }
+    __device__ int destination(int index) const { return start + 2 * (lane % 4) + index % 2; }
+    __device__ int channel(int index) const { return first + lane / 4 + (index / 2) * 8; }
+};
+
 template<int Columns>
 __device__ void project(Run run) {
-    int lane = threadIdx.x % 32;
-    int first = warp_row() * 16;
-    int start = blockIdx.y * 8;
-    int token = min(start + lane / 4, run.count - 1);
+    DenseTile tile;
+    int token = tile.source(run.count);
     const auto &weights = run.expanded[run.layer];
     const BF *input = Columns == 2048 ? run.rows[token].input : run.rows[token].attended;
     const uint4 *tiles = Columns == 2048 ? weights.input : weights.output;
-    Accumulator result = multiply_dense<Columns>(tiles + first * (Columns / 8), input);
+    Accumulator result = multiply_dense<Columns>(tiles + tile.first * (Columns / 8), input);
     #pragma unroll
     for (int index = 0; index < 4; ++index) {
-        int destination = start + 2 * (lane % 4) + index % 2;
+        int destination = tile.destination(index);
         if (destination < run.count) {
-            int channel = first + lane / 4 + (index / 2) * 8;
+            int channel = tile.channel(index);
             Row &row = run.rows[destination];
             if constexpr (Columns == 4096) {
                 row.output[channel] = result.values[index];
@@ -206,7 +230,24 @@ extern "C" __global__ void check_mx(const Byte *weights, const BF *input, float 
     for (int tile = 0; tile < 8; ++tile) {
         fragments[tile * 32 + lane] = expand_fragment<128>(matrix, 0, tile * 16);
     }
+    __shared__ BF rows[16 * 128];
+    for (int index = lane; index < 16 * 128; index += 32) {
+        rows[index] = decode_fp8(weights[index]) * decode_scale(matrix.scales[index / 32]);
+    }
     __syncwarp();
-    Accumulator result = multiply_dense<128>(fragments, input + (lane / 4) * 128);
+    const BF *vector = input + (lane / 4) * 128;
+    Accumulator result = multiply_dense<128>(fragments, vector);
+    Accumulator dense = multiply_dense<128>(rows, vector);
+    Accumulator injection = multiply_dense<128, 4>(rows, vector);
+    Accumulator gate = multiply_dense<128, 1>(rows, vector);
+    for (int index = 0; index < 4; ++index) {
+        int row = lane / 4 + (index / 2) * 8;
+        float expected = result.values[index];
+        if (dense.values[index] != expected ||
+            (row < 4 && injection.values[index] != expected) ||
+            (row == 0 && gate.values[index] != expected)) {
+            result.values[index] = CUDART_NAN_F;
+        }
+    }
     store_check(result, values);
 }

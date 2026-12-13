@@ -3,18 +3,24 @@
 #include <cub/block/block_scan.cuh>
 
 extern "C" __global__ void route_logits(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int expert = warp_row();
-    if (expert > 256) {
-        return;
-    }
-    const BF *weights = expert == 256 ? run.block().shared_gate : run.block().router + expert * 2048;
-    float score = dot_bf(weights, row.input, 2048);
-    if (leader()) {
-        if (expert == 256) {
-            row.shared_gate = sigmoid(rounded(score));
+    DenseTile tile;
+    const BF *input = run.rows[tile.source(run.count)].input;
+    bool shared = tile.first == 256;
+    Accumulator result = shared
+        ? multiply_dense<2048, 1>(run.block().shared_gate, input)
+        : multiply_dense<2048>(run.block().router + tile.first * 2048, input);
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int token = tile.destination(index);
+        int expert = tile.channel(index);
+        if (token >= run.count || expert > 256) {
+            continue;
+        }
+        Row &row = run.rows[token];
+        if (shared) {
+            row.shared_gate = sigmoid(rounded(result.values[index]));
         } else {
-            row.router[expert] = score;
+            row.router[expert] = result.values[index];
         }
     }
 }

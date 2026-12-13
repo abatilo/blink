@@ -1,5 +1,5 @@
 #pragma once
-#include "runtime.cuh"
+#include "matrix.cuh"
 
 extern "C" __global__ void embed(Run run) {
     int column = blockIdx.x * blockDim.x + threadIdx.x;
@@ -18,34 +18,56 @@ extern "C" __global__ void normalize(Run run) {
 }
 
 extern "C" __global__ void mix_down(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int output = warp_row();
-    if (output >= 260 || (run.stage == 2 && output >= 256)) {
+    DenseTile tile;
+    bool injection = tile.first == 256;
+    if (injection && run.stage == 2) {
         return;
     }
-    bool injection = output >= 256;
-    auto weights = injection ? run.connection().inject + (output - 256) * 8192 : run.mixer().down + output * 8192;
-    float value = rounded(dot_bf(weights, row.normalized, 8192)) * 0.25f;
-    if (leader()) {
+    const BF *input = run.rows[tile.source(run.count)].normalized;
+    Accumulator result = injection
+        ? multiply_dense<8192, 4>(run.connection().inject, input)
+        : multiply_dense<8192>(run.mixer().down + tile.first * 8192, input);
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int token = tile.destination(index);
+        int channel = tile.channel(index);
+        if (token >= run.count || channel >= 260) {
+            continue;
+        }
+        Row &row = run.rows[token];
+        float value = rounded(result.values[index]) * 0.25f;
         if (injection) {
-            row.inject[output - 256] = 2 * sigmoid(value);
+            row.inject[channel - 256] = 2 * rounded(sigmoid(value));
         } else {
-            row.compressed[output] = silu(value);
+            row.compressed[channel] = silu(value);
         }
     }
 }
 
 extern "C" __global__ void mix_up(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int column = warp_row();
-    float value = 0;
+    DenseTile tile;
+    const BF *input = run.rows[tile.source(run.count)].compressed;
+    Accumulator sum = {};
     for (int group = 0; group < 4; ++group) {
-        int index = column + group * 2048;
-        float gate = dot_bf(run.mixer().up + index * 256, row.compressed, 256);
-        value += rounded(rounded(sigmoid(rounded(gate))) * float(row.normalized[index]));
+        int base = group * 2048;
+        const BF *weights = run.mixer().up + (base + tile.first) * 256;
+        Accumulator result = multiply_dense<256>(weights, input);
+        #pragma unroll
+        for (int index = 0; index < 4; ++index) {
+            int token = tile.destination(index);
+            if (token < run.count) {
+                float gate = rounded(sigmoid(rounded(result.values[index])));
+                float value = float(run.rows[token].normalized[base + tile.channel(index)]);
+                sum.values[index] += rounded(value * gate);
+            }
+        }
     }
-    if (leader()) {
-        row.input[column] = value * 0.25f;
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int token = tile.destination(index);
+        if (token < run.count) {
+            run.rows[token].input[tile.channel(index)] = sum.values[index] * 0.25f;
+        }
     }
 }
 

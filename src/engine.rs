@@ -239,7 +239,8 @@ impl Engine {
         let tokens = match name {
             "recurrence" | "recurrent_history" | "phrase_history" | "group_experts" => 1,
             "vocabulary" | "choose_token" => run.outputs,
-            "project_input" | "project_output" => run.count.div_ceil(8),
+            "mix_down" | "mix_up" | "route_logits" | "phrase_project" | "project_input"
+            | "project_output" => run.count.div_ceil(8),
             "expert_up" | "expert_down" => (8 * run.count).min(run.count + 224),
             _ => run.count,
         };
@@ -270,8 +271,8 @@ impl Engine {
 
     fn mix(&mut self, run: Run) -> Result<()> {
         self.launch("normalize", run, 4, 256)?;
-        self.launch("mix_down", run, 33, 256)?;
-        self.launch("mix_up", run, 256, 256)
+        self.launch("mix_down", run, 17, 32)?;
+        self.launch("mix_up", run, 32, 128)
     }
 
     fn forward(&mut self, count: usize, outputs: usize) -> Result<()> {
@@ -300,7 +301,7 @@ impl Engine {
             run.stage = 0;
             if layer == 1 {
                 self.launch("phrase_lookup", run, 16, 128)?;
-                self.launch("phrase_project", run, 1280, 256)?;
+                self.launch("phrase_project", run, 160, 128)?;
                 self.launch("phrase_gate", run, 4, 256)?;
                 self.launch("phrase_filter", run, 32, 256)?;
                 self.launch("phrase_history", run, 32, 256)?;
@@ -327,7 +328,7 @@ impl Engine {
             self.launch("inject", run, 32, 256)?;
             run.stage = 1;
             self.mix(run)?;
-            self.launch("route_logits", run, 33, 256)?;
+            self.launch("route_logits", run, 17, 32)?;
             self.launch("route", run, 1, 256)?;
             if count > 1 {
                 self.launch("group_experts", run, 1, 256)?;
