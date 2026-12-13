@@ -1,0 +1,20 @@
+## Intent & Decisions
+Use SM120a block-scaled E2M1 instructions for both expert products, keeping the same packed inputs and expert order. Keep the shared expert on MXFP8.
+
+## Actions & Verification
+Compiled for SM120a locally with the pinned toolchain. Ran formatting, Clippy with warnings denied and all 19 Rust tests. The per-device startup check compares all 128 entries from two K=64 steps with exact, binary-representable scalar dot products. GPU execution awaits CI.
+
+## Errors & Mistakes
+The first profiling script compared arithmetic and tool prompts and reported a spurious parity failure. I checked identical 8192-token profiled and unprofiled results directly and corrected the script to compare like prompts.
+
+## Attempts & Outcomes
+The 8192-token profile of 4a9f727 spent 7391 of 13826 device milliseconds in expert_up and expert_down. Results agreed across both runs. This measures the previous weight-only implementation and identifies a bottleneck. Use 490b98a as the calibrated control.
+
+## Findings & Constraints
+A warp computes sixteen outputs for up to eight selected tokens. At most eight assignments per token and seven unused slots per expert bound the tile count by min(8N, N + 224). Assignment order may vary but results return to fixed token and rank slots before reduction. Four-byte loads are valid for the checked offset table. PTX requires SM120a for this instruction in the pinned compiler.
+
+## Relevant Files & Commits
+490b98a introduced the two packed inputs. cuda/weights.cuh specifies the expert scale pointers. The PTX ISA sections on block scaling and mma.m16n8k64 describe register ownership.
+
+## Open Questions
+Verify matrix self-test, exact chunk parity and retrieval on the actual GPU, then measure speed without events.
