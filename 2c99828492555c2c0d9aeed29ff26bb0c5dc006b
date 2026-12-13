@@ -1,0 +1,20 @@
+## Intent & Decisions
+Reduce the measured decode regression of the prompt projection kernels. Keep the same BF16 Tensor Core computation and use identical tiles for prompt and incremental tokens.
+
+## Actions & Verification
+Compiled the CUDA module for SM120a. Ran Rust formatting, Clippy with warnings denied and 21 tests. The previous direct calculation passed both matrix checks. No runtime image was published outside CI.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The first Tensor Core path in faa8799 reduced the 8,192-token time to 4.1284 seconds but raised the time per subsequent token to 19.36 ms. Projecting attention outputs alone consumed 22 percent of a 511-token test's incremental GPU time.
+
+## Findings & Constraints
+Reserve 2,694,840,320 device bytes for projection tiles. Only the 1,296,302,080 live values are read or verified. The verifier walks source rows and computes the reverse mapping to BF16 values independently of the fragment packing. End-to-end equality with the previous build remains necessary to validate projection selection and execution.
+
+## Relevant Files & Commits
+faa8799 decodes the same matrices inside every loop. 3a295f1 changes rounding so use that commit for the paired numerical comparison.
+
+## Open Questions
+Measure additional setup time, device memory, token equality and timing on a fresh sandbox.
