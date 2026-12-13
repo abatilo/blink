@@ -178,21 +178,33 @@ extern "C" __global__ void expert_down(Run run) {
 }
 
 extern "C" __global__ void shared_up(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int output = warp_row();
-    float gate = dot_mx(run.block().shared[0], output, 2048, row.input);
-    float up = dot_mx(run.block().shared[1], output, 2048, row.input);
-    if (leader()) {
-        row.intermediate[8][output] = gated_product(gate, up);
+    DenseTile tile;
+    const BF *input = run.rows[tile.source(run.count)].input;
+    const auto &weights = run.expanded[run.layer].shared;
+    int offset = tile.first * (2048 / 8);
+    Accumulator gate = multiply_dense<2048>(weights[0] + offset, input);
+    Accumulator up = multiply_dense<2048>(weights[1] + offset, input);
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int token = tile.destination(index);
+        if (token < run.count) {
+            run.rows[token].intermediate[8][tile.channel(index)] =
+                gated_product(gate.values[index], up.values[index]);
+        }
     }
 }
 
 extern "C" __global__ void shared_down(Run run) {
-    Row &row = run.rows[blockIdx.y];
-    int column = warp_row();
-    float value = dot_mx(run.block().shared[2], column, 512, row.intermediate[8]);
-    if (leader()) {
-        row.expert_output[8][column] = value;
+    DenseTile tile;
+    const BF *input = run.rows[tile.source(run.count)].intermediate[8];
+    const uint4 *weights = run.expanded[run.layer].shared[2];
+    Accumulator result = multiply_dense<512>(weights + tile.first * (512 / 8), input);
+    #pragma unroll
+    for (int index = 0; index < 4; ++index) {
+        int token = tile.destination(index);
+        if (token < run.count) {
+            run.rows[token].expert_output[8][tile.channel(index)] = result.values[index];
+        }
     }
 }
 

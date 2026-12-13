@@ -63,8 +63,11 @@ struct Cache {
 
 struct ExpandedLayer {
     static constexpr int input_tiles = (12352 / 16) * (2048 / 16);
+    static constexpr int output_tiles = (2048 / 16) * (4096 / 16);
+    static constexpr int shared_tiles = (512 / 16) * (2048 / 16);
     uint4 input[input_tiles * 32];
-    uint4 output[(2048 / 16) * (4096 / 16) * 32];
+    uint4 output[output_tiles * 32];
+    uint4 shared[3][shared_tiles * 32];
 };
 
 struct Run {

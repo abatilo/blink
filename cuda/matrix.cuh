@@ -109,25 +109,50 @@ extern "C" __global__ void prepare_projections(const Model *model, ExpandedLayer
         Projection projection = input_projection(model, layer, first);
         layers[layer].input[tile * 32 + lane] =
             expand_fragment<2048>(projection.matrix, projection.first, tile % 128 * 16);
-    } else {
-        tile -= ExpandedLayer::input_tiles;
+        return;
+    }
+    tile -= ExpandedLayer::input_tiles;
+    if (tile < ExpandedLayer::output_tiles) {
         Matrix matrix = model->layers[layer].attention.projections[4];
         layers[layer].output[tile * 32 + lane] =
             expand_fragment<4096>(matrix, tile / 256 * 16, tile % 256 * 16);
+        return;
     }
+    tile -= ExpandedLayer::output_tiles;
+    int projection = tile / ExpandedLayer::shared_tiles;
+    tile %= ExpandedLayer::shared_tiles;
+    Matrix matrix = model->layers[layer].shared[projection];
+    layers[layer].shared[projection][tile * 32 + lane] = projection == 2
+        ? expand_fragment<512>(matrix, tile / 32 * 16, tile % 32 * 16)
+        : expand_fragment<2048>(matrix, tile / 128 * 16, tile % 128 * 16);
 }
 
 extern "C" __global__ void verify_projections(const Model *model, const ExpandedLayer *layers, int *invalid) {
     int layer = blockIdx.y;
-    bool output = blockIdx.x >= 12352;
-    int row = output ? blockIdx.x - 12352 : blockIdx.x;
-    if (!output && layer % 4 == 3 && row >= 9856) {
-        return;
+    int row = blockIdx.x;
+    Projection source;
+    const uint4 *tiles;
+    int columns;
+    if (row < 12352) {
+        if (layer % 4 == 3 && row >= 9856) {
+            return;
+        }
+        source = input_projection(model, layer, row);
+        tiles = layers[layer].input;
+        columns = 2048;
+    } else if (row < 14400) {
+        row -= 12352;
+        source = {model->layers[layer].attention.projections[4], row};
+        tiles = layers[layer].output;
+        columns = 4096;
+    } else {
+        row -= 14400;
+        int projection = min(2, row / 512);
+        row -= projection * 512;
+        source = {model->layers[layer].shared[projection], row};
+        tiles = layers[layer].shared[projection];
+        columns = projection == 2 ? 512 : 2048;
     }
-    Projection source = output ? Projection{model->layers[layer].attention.projections[4], row}
-                               : input_projection(model, layer, row);
-    int columns = output ? 4096 : 2048;
-    const uint4 *tiles = output ? layers[layer].output : layers[layer].input;
     const BF *expanded = reinterpret_cast<const BF *>(tiles);
     for (int column = threadIdx.x; column < columns; column += blockDim.x) {
         int index = source.first * columns + column;

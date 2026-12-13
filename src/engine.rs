@@ -147,7 +147,7 @@ fn expand_weights(device: &Device, weights: &Weights, layer_size: usize) -> Resu
     let verify = device.module.load_function("verify_projections")?;
     let mut invalid = device.stream.alloc_zeros::<i32>(1)?;
     let config = LaunchConfig {
-        grid_dim: (12352 + 2048, 40, 1),
+        grid_dim: (12352 + 2048 + 2 * 512 + 2048, 40, 1),
         ..config
     };
     unsafe {
@@ -240,7 +240,7 @@ impl Engine {
             "recurrence" | "recurrent_history" | "phrase_history" | "group_experts" => 1,
             "vocabulary" | "choose_token" => run.outputs,
             "mix_down" | "mix_up" | "route_logits" | "phrase_project" | "project_input"
-            | "project_output" => run.count.div_ceil(8),
+            | "project_output" | "shared_up" | "shared_down" => run.count.div_ceil(8),
             "expert_up" | "expert_down" => (8 * run.count).min(run.count + 224),
             _ => run.count,
         };
@@ -335,10 +335,10 @@ impl Engine {
             }
             self.launch("pack_gate_input", run, 4, 256)?;
             self.launch("expert_up", run, 8, 128)?;
-            self.launch("shared_up", run, 64, 256)?;
+            self.launch("shared_up", run, 8, 128)?;
             self.launch("pack_down_input", run, 8, 256)?;
             self.launch("expert_down", run, 32, 128)?;
-            self.launch("shared_down", run, 256, 256)?;
+            self.launch("shared_down", run, 32, 128)?;
             self.launch("combine", run, 8, 256)?;
             self.launch("inject", run, 32, 256)?;
         }
