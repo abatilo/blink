@@ -61,6 +61,10 @@ excludes padding from the hashes and GPU copies. All three file modes
 need at least 34 GB of temporary space. The reported transfer time
 includes staging, any requested flush and the upload.
 
+The [streaming checks](validation/protocol.md) give measured timings and
+show how the server handled cancellation, reordered tool results and
+a prompt that the model refused.
+
 The client sends only the request body through authenticated process
 execution. The OpenAI SDK uses an in-process HTTP transport. It connects
 to the relay without exposing a port or sending credentials to the guest.
