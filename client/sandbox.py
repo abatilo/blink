@@ -3,7 +3,7 @@ import re
 import sys
 import time
 from collections.abc import Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from itertools import chain
 
 import httpx
@@ -13,6 +13,7 @@ from cwsandbox import (
     Process,
     ResourceOptions,
     Sandbox,
+    SandboxExecutionError,
     SandboxNotFoundError,
     SandboxStatus,
 )
@@ -91,12 +92,13 @@ def launch(
 
 
 def cancel(process: Process) -> None:
-    if process.returncode is not None:
+    if process.poll() is not None:
         return
     try:
         if process.stdin is None:
             raise RuntimeError("missing relay input")
-        process.stdin.writeline("cancel").result(timeout=3)
+        with suppress(SandboxExecutionError):
+            process.stdin.writeline("cancel").result(timeout=3)
         result = process.result(timeout=5)
         if result.returncode:
             raise RuntimeError("relay did not acknowledge cancellation")
@@ -118,7 +120,6 @@ def events(chunks: Iterable[str]) -> Iterator[bytes]:
                 raise ValueError("invalid Blink event")
             payload = data.lstrip(" ")
             if payload == "[DONE]":
-                yield b"data: [DONE]\n\n"
                 return
             if not payload.startswith("{"):
                 raise ValueError("invalid Blink payload")
@@ -150,6 +151,8 @@ class RelayStream(httpx.SyncByteStream):
         result = self.process.result(timeout=remaining(self.deadline))
         if result.returncode != 0:
             raise RuntimeError(f"relay exited with {result.returncode}")
+        if self.status == 200:
+            yield b"data: [DONE]\n\n"
 
     def close(self) -> None:
         cancel(self.process)
