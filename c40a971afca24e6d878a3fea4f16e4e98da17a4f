@@ -1,0 +1,20 @@
+## Intent & Decisions
+Choose startup defaults based on whole-checkpoint transfers on the target GPU.
+
+## Actions & Verification
+Ran 20 complete transfers and full GPU readbacks on the CI digest from 3f6f09a. All 2,002 blocks matched in every run without retries. The disposable sandbox reached completed. Formatting, Clippy and 26 tests passed.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The best single result was 9.013 s for 64 MiB. Two reverse-order repeats put its three-run median at 9.570 s versus 9.357 s at 128 MiB. The single trial of each file path was slower than direct. The trials do not prove that an explicit flush helps.
+
+## Findings & Constraints
+Requests cover eight digest blocks at most. The memory budget remains 256 MiB for worker buffers. Use an explicit 64 MiB range in the oversized buffer test to keep the original case valid. Earlier measurements include source resolution and final validation but exclude full readback.
+
+## Relevant Files & Commits
+3f6f09a was the benchmarked source. 34d0f2d added reader regression checks. See model/checkpoint.json for selected spans.
+
+## Open Questions
+Upstream cache state is unknown. Check the end-to-end clock separately.
