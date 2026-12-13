@@ -1,0 +1,20 @@
+## Intent & Decisions
+Measure GPU time by kernel in the raw prediction harness. Keep measurements optional and bound event storage by draining after each chunk.
+
+## Actions & Verification
+Ran cargo fmt, Clippy with warnings denied and all 19 tests. The preceding image produced matching scores for 37-token prompts at chunk sizes 1 and 256 and 2085-token prompts at sizes 127 and 256.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Classifying work by token count would count a one-token tail of a prompt as decode. Split the aggregates at the first completed prediction instead.
+
+## Findings & Constraints
+Use explicit timing-enabled events because the driver wrapper defaults to disabling timing. Event creation and synchronization distort wall time. Use separate uninstrumented runs for throughput.
+
+## Relevant Files & Commits
+0739ff3 introduced the server. 139bbfa fixed its underlying model calculation.
+
+## Open Questions
+Measure actual prompt, long context and decode bottlenecks in the CI artifact.
