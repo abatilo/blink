@@ -1,0 +1,20 @@
+## Intent & Decisions
+Run one shared expert per token with the existing 16 by 8 matrix primitive. Keep the gated activation before the down projection.
+
+## Actions & Verification
+The SM120a compiler, formatter, Clippy and all 23 Rust tests passed before publication.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+Shared up and down projections took about 21 percent of the GPU time on a 511-token prompt with 2c99828. Direct decoded scalar products only closely matched the reference on identical activations.
+
+## Findings & Constraints
+Expand the shared matrices in the same allocation as the attention weights. The two tall and one wide views occupy 251,658,240 bytes total. The inverse packing check now covers all three matrices per block.
+
+## Relevant Files & Commits
+2c99828 introduced the verified packing step. f4cb0ad introduced the shared mapping from matrix tiles to prompts.
+
+## Open Questions
+Recheck the GPU arithmetic, latency, memory, and fixed next-token comparison.
