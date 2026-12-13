@@ -81,6 +81,10 @@ first history alone under 2.15.0 agreed with the batched run at 875
 of its 1,000 positions. Small changes in reduction order can affect routing
 and later predictions.
 
+The [prompt chunk comparison](prefill.md) repeats this agreement test on
+two later builds. It also checks the generated IDs and initial scores
+at 2,051 and 2,052 tokens and across five chunk sizes at 8,192 tokens.
+
 ### Additional GPU checks
 
 These were one-off diagnostics. They used the compiled kernels from
