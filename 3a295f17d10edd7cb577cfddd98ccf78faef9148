@@ -1,0 +1,20 @@
+## Intent & Decisions
+Align the CUDA path with the documented eager formulation at the first operations that disagreed in a trace of 128 fixed positions.
+
+## Actions & Verification
+On the prior artifact, compared the layer inputs with independent operations and isolated a gate rounding error with the same key and value projections. A 128-thread reduction over groups of four values matched all 1,048,576 raw normalized values for the first input in PyTorch 2.15. Confirmed the scalar BF16 division and sigmoid cases independently. Compiled the new SM120a module and ran Clippy, formatting and 21 Rust tests.
+
+## Errors & Mistakes
+The previous implementation rounded the similarity after its sum but left division and square root in float until after the sigmoid. It also compared unrounded head logits and placed query scaling after the recurrent sum.
+
+## Attempts & Outcomes
+When using the same projections, computing the gate in float matched Blink but disagreed with the BF16 reference at 728,824 gated elements. The faa8799 image passed both CPU matrix checks, repeated prompts across chunk sizes and 8K retrieval, but matched 8,606 of 10,000 top-one predictions against the patched evaluator.
+
+## Findings & Constraints
+The hardware check includes a zero score and negative scores whose gate changes if intermediate rounding is omitted. CUDA launches use the same order for single tokens and long chunks. The optional benchmark retains its original 99.9 percent threshold.
+
+## Relevant Files & Commits
+d3fb57b defines the 10,000 histories. e25ee99 pins PyTorch 2.15.0. The normalization kernel uses the vector width and reduction order tested against the upstream CUDA implementation.
+
+## Open Questions
+Check end-to-end fidelity again on the CI-built artifact. The reference itself is sensitive to batch shape.
