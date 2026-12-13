@@ -1,0 +1,20 @@
+## Intent & Decisions
+Compare direct uploads with a competitive file control. Keep both buffered controls and the default direct loader. Expose --uncached-file in the loader and the sandbox probe.
+
+## Actions & Verification
+Rustfmt and Clippy passed. Ran all 29 Rust tests with loopback enabled and three Python stream tests. Ruff checks passed. Confirmed the client refuses both conflicting options. The alignment test used a buffered descriptor to exercise portable byte and padding logic. Linux GPU verification follows publication.
+
+## Errors & Mistakes
+I initially ran the local server test inside a runner that refuses loopback binds. It failed with Operation not permitted. It passed with permission to bind to loopback.
+
+## Attempts & Outcomes
+The existing synchronized file screen took 84.672 seconds and the buffered one 104.598 seconds. Earlier direct disk benchmarks used other weights. They motivate a matched measurement and do not establish its result.
+
+## Findings & Constraints
+Use 4 KiB alignment and reserve one 16 MiB region per hash block to avoid adjacent workers overwriting partial tails. Only the file contains padding. The upload path still validates the original byte count and hashes. A short last read or an unaligned host pointer uses aligned memory. O_DIRECT errors fail the trial. libc was already in the lockfile and now supplies the platform flag directly.
+
+## Relevant Files & Commits
+596b985 introduced synchronized staging. c40a971 selected the transfer defaults. model/transfer.md records the screen. 2d89c8d specifies both timing domains.
+
+## Open Questions
+Measure the complete transfer, readback, and validated client result on the target filesystem before selecting a baseline.
