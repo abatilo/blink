@@ -1,0 +1,20 @@
+## Intent & Decisions
+Extend the numerical checks past the first 512 groups without changing the runtime, checkpoint, or 9990 of 10000 gate. Preserve default masked PyTorch behavior and offer compact attention explicitly. Freeze a second pair of source histories at 0208cb7 before either engine scores them.
+
+## Actions & Verification
+Verified the pinned checkpoint and tests on two private GPU sandboxes, then confirmed both closed. Both Blink chunk sizes yielded identical predictions. Repeated the dense control and the masked reference byte for byte. The checker rejected 8827 masked matches, accepted 10000 compact matches, and rejected malformed test inputs. Traced both stages in all 40 blocks. Verified both new histories with the original Qwen encoder, ran three CPU tests, Ruff and 93 local link checks.
+
+## Errors & Mistakes
+I initially reused one contiguous device allocation for both traces. Its tensor alignment changed the reference behavior. I discarded that trace for comparisons and independently reloaded tensors through Safetensors, then verified each side against its saved prediction hash. A first version of the reference padding padded the head dimension. A short test reproduced the dimension error. Padding the query axis before gathering keys fixed it. The first link check ran in the wrong directory and checked zero links, so I reran it from the right directory.
+
+## Attempts & Outcomes
+The common prefixes first diverged at the fourth block after softmax. Summing 32 columns in a fixed tree restored all dense cases. Gathering eligible keys in order reduced the remaining differences to one. Replaying selector dot products in explicit order gave the same hash. The last eight query rows took a different multiplication path. Padding that tile resolved the last difference without changing a single Blink output.
+
+## Findings & Constraints
+Position counts include the entire input. At 2052 tokens a query can first omit a complete group. The compact reference matches the order of operations in the tested CUDA image, including eight leading zero products and a fixed query tile. The tile size limits temporary memory. The ordinary masked calculation stays available as a separate control. The FP4 table follows the device of the supplied weights so the selector fixtures can run on CPU.
+
+## Relevant Files & Commits
+d3fb57b established the original ten-history evaluator. cuda/attention.cuh defines the compact order, precision and group boundaries. 0208cb7 pins the native benchmark binary. model/checkpoint.json identifies the verified shards.
+
+## Open Questions
+The extra histories are frozen and have not been scored. A match on the joined examples alone does not demonstrate general numerical agreement.
