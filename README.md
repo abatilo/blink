@@ -13,6 +13,11 @@ The coding results leave open a loss of more than two percentage points
 relative to the official FP8 checkpoint. The [prediction test](validation)
 checks the engine against the same NVFP4 weights.
 
+On [two new 5,000-token histories](validation/sparse.md), Blink agreed
+with PyTorch at all 10,000 positions when both used the same attention
+arithmetic. The default masked calculation agreed at 8,676 positions
+and missed the 99.9% target.
+
 ## Cold starts on one RTX PRO 6000
 
 Direct loading from Hugging Face was faster in 53 of 60 pairs of

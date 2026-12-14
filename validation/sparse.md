@@ -1,11 +1,12 @@
 # Compare sparse attention on fixed histories
 
-Blink predicted the same next token at all 10,000 positions with 256
-and 1,024 input tokens per chunk. Against the ordinary masked PyTorch
-calculation, 8,827 of those predictions matched. A second PyTorch
-calculation with the same order of operations as Blink matched all
-10,000. Both results matter. We used the first comparison to diagnose
-the differences in the second.
+On [two new histories](#check-new-histories-after-fixing-both-methods),
+Blink matched the best token at 10,000 of 10,000 positions when PyTorch
+used the same attention arithmetic. With masked attention in PyTorch it
+matched 8,676. Only the first calculation met the 99.9% target.
+
+We used a separate pair of histories to diagnose the differences and
+develop the compact calculation. Those results follow first.
 
 ## Keep the inputs fixed
 
@@ -68,6 +69,41 @@ and all 58,980 sparse group selections agreed. These checks cover the
 joined histories. They do not establish agreement for arbitrary prompts,
 devices or PyTorch versions.
 
+## Check new histories after fixing both methods
+
+Before scoring a second pair of histories we froze the [inputs and both
+calculations](https://github.com/abatilo/blink/commit/81ec017552242447b247e6044cccc66e1743b73c).
+The first history contains 5,000 tokens from the sandbox client and
+its tests. The second contains 5,000 tokens from the task evaluation
+code. Each starts with a request for a code review. The tokenizer in
+Blink and the checkpoint encoder produced the same input IDs.
+
+| PyTorch calculation | Client code | Evaluation code | Dense matches | Sparse matches | Best token matches | Blink token in top five |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Masked, default | 4,403 | 4,273 | 3,599 | 5,077 | 8,676 | 9,736 |
+| Compact | 5,000 | 5,000 | 4,102 | 5,898 | 10,000 | 10,000 |
+
+The source columns divide the 10,000 positions by history. The dense
+and sparse columns divide those same positions by attention type.
+Two passes of each calculation in PyTorch 2.15.0
+gave identical results. Blink produced identical output files at 256 and
+1,024 tokens per chunk. Both tests used the same RTX PRO 6000 Blackwell.
+We checked that the SHA-256 digests of the executable and CUDA kernels
+matched those in the earlier image.
+
+The compact calculation passed the 9,990-match threshold. The masked
+calculation failed it. The first disagreement occurred at position 49
+of the client history, before sparse selection. Of 1,324 disagreements,
+88 involved a tie at the highest masked score. The median difference
+between its two best scores on disagreements was 0.5. These differences
+extend beyond tie breaking. The compact result shows agreement under a
+particular numerical procedure. It does not establish that another
+attention implementation will generate the same answers.
+
+The checker uses the first maximum from `argmax` for the best token.
+The first entry of `topk(5)` can be a different token with the same
+score. The last column counts membership in that list of five tokens.
+
 ## Reproduce both comparisons
 
 Use the [reference setup](README.md#reproduce-the-test) and a single
@@ -78,18 +114,22 @@ sets separate and apply the same threshold of 9,990 best-token matches
 per 10,000 positions to each comparison.
 
 ```sh
-DIGEST=sha256:fea6e9745ff2d1a4094baca0b378c434709bd5628a950859c9c4340512f25a02
 uv run --locked --project validation validation/test_reference.py
 python3 validation/positions.py target/debug/blink fixed.json
 jq -c '[map(.ids) | add | {ids: .[:5000]}, {ids: .[5000:]}]' fixed.json > joined.json
 python3 validation/positions.py target/debug/blink heldout.json --sparse
 ```
 
-Set `name=joined` first. Then repeat with `name=heldout`. Each
+Set `name=joined` for the first pair. After checking both reports,
+repeat this step and the comparisons with `name=heldout`. Each
 `docker run` downloads the text weights again.
 
 ```sh
 name=joined
+case "$name" in
+    joined) DIGEST=sha256:fea6e9745ff2d1a4094baca0b378c434709bd5628a950859c9c4340512f25a02 ;;
+    heldout) DIGEST=sha256:672fcec8708525ad5614fc99c4f03cbcfe79768ac911fec8f964ad0d992f838f ;;
+esac
 jq -c '.[].ids' "$name.json" > "$name-ids.jsonl"
 for chunk in 256 1024
 do
@@ -103,7 +143,7 @@ uv run --locked --project validation validation/reference.py "$SHARDS" "$name.js
 
 Run each comparison separately. The checker writes its report before
 returning a failure for agreement below 99.9%. The masked calculation
-fails that threshold on the joined histories.
+fails that threshold on both pairs of histories.
 
 ```sh
 python3 validation/compare.py --sparse "$name-masked.jsonl" "$name-256.jsonl" > "$name-masked-report.json"
@@ -117,3 +157,6 @@ python3 validation/compare.py --sparse "$name-compact.jsonl" "$name-256.jsonl" >
 | `joined-compact.jsonl` | `f323b6b8c56456c7c0ab6d90bcbf4787a385f7884d007f29d898b9b4edfdeef9` |
 | `joined-256.jsonl` and `joined-1024.jsonl` | `89408e18b068489d3cec4f9f89f5afda7a816584bfe5b971861db25dcf60435a` |
 | `heldout.json` | `69e6fd984531cde3371e95536fae2114a936b4b44550a33ead8198846c29fbc7` |
+| `heldout-masked.jsonl` | `8d4bf77c1c9471272a276c9b7b48f3d7c95ec678e33041aac965a9cf9e92617d` |
+| `heldout-compact.jsonl` | `df1f29d86da7ddd6c909379ce4ca8df89e66e1903d5fe3126bb30054f5409740` |
+| `heldout-256.jsonl` and `heldout-1024.jsonl` | `0410020e84bee8b8a062d12303dd033855d5e615b944be9b2377203847384b00` |
