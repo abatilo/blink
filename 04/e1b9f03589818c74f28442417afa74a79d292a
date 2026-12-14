@@ -1,0 +1,20 @@
+## Intent & Decisions
+Show how to use Blink for a question of the reader's choice while keeping the server private. Use the existing client context managers and avoid another command-line interface.
+
+## Actions & Verification
+Tested the pasted code offline through the locked OpenAI SDK with a one-character-at-a-time stream. It produced the expected text and rejected an output limit and a missing end marker. Verified all 101 relative documentation links. The Rust tests passed with loopback access. All seven client tests passed.
+
+## Errors & Mistakes
+The local test environment initially denied binding the ephemeral listener. The loopback test passed with the required access.
+
+## Attempts & Outcomes
+Reusing the launch and connect helpers keeps the request body on the existing authenticated process transport. Readers can change the prompt without editing the client or a benchmark fixture.
+
+## Findings & Constraints
+The launch deadline includes provisioning. Always use a digest published by CI. The example sends text only and checks the finish reason. The tool example validates the request before dispatch.
+
+## Relevant Files & Commits
+client/sandbox.py owns the connection and cleanup. client/probe.py includes the two-turn tool test. client/test_stream.py covers the end of the relay stream.
+
+## Open Questions
+None
