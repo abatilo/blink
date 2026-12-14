@@ -40,14 +40,60 @@ def normalize(values: Tensor, weight: Tensor) -> Tensor:
     return (scaled * (1 + weight.float())).to(BF16)
 
 
-def rotate(values: Tensor) -> Tensor:
-    positions = torch.arange(values.size(1), device=values.device).float()
+def rotate(values: Tensor, stride: int = 1) -> Tensor:
+    positions = torch.arange(values.size(1), device=values.device).float() * stride
     powers = torch.arange(32, device=values.device).float() / 32
     angles = torch.outer(positions, 1 / (1e7**powers)).repeat(1, 2)[None, :, None]
     part = values[..., :64]
     swapped = torch.cat([-part[..., 32:], part[..., :32]], -1)
     result = part * angles.cos().to(BF16) + swapped * angles.sin().to(BF16)
     return torch.cat([result, values[..., 64:]], -1)
+
+
+def normalized_scores(scores: Tensor) -> Tensor:
+    numerators = torch.exp(scores - scores.amax(-1, keepdim=True))
+    padding = (-scores.size(-1)) % 32
+    blocks = functional.pad(numerators, (0, padding)).unflatten(-1, (-1, 32))
+    totals = blocks[..., 0, :].clone()
+    for block in blocks.unbind(-2)[1:]:
+        totals.add_(block)
+    while totals.size(-1) > 1:
+        lower, upper = totals.chunk(2, dim=-1)
+        totals = lower + upper
+    return (numerators / totals).to(BF16)
+
+
+def compact_attention(scores: Tensor, mask: Tensor, values: Tensor) -> Tensor:
+    batch, length, heads, _ = values.shape
+    positions = torch.arange(length, device=values.device, dtype=torch.int32)
+    invalid = mask.expand(batch, 1, length, length)
+    indices = (
+        torch.where(invalid, length, positions)
+        .topk(min(2051, length), largest=False, sorted=True)
+        .values
+    )
+    unused = indices == length
+    indices = indices.masked_fill(unused, 0).long()
+    selected = scores.gather(-1, indices.expand_as(scores[..., :2051]))
+    probabilities = normalized_scores(selected.masked_fill_(unused, -torch.inf))
+    queries = 96
+    padding = (0, 0, 0, (-length) % queries)
+    indices = functional.pad(indices[:, 0], padding)
+    probabilities = functional.pad(probabilities, padding)
+    weights = probabilities.unflatten(1, (heads, -1)).permute(0, 3, 1, 2, 4)
+    batches = torch.arange(batch, device=values.device)[:, None, None]
+    products = []
+    leading = 8
+    trailing = (-(weights.size(-1) + leading)) % 16
+    for start in range(0, length, queries):
+        region = slice(start, start + queries)
+        taken = values[batches, indices[:, region]].permute(0, 1, 3, 2, 4)
+        coefficients = functional.pad(
+            weights[:, region].contiguous(), (leading, trailing)
+        )
+        vectors = functional.pad(taken.contiguous(), (0, 0, leading, trailing))
+        products.append((coefficients @ vectors).flatten(2, 3))
+    return torch.cat(products, dim=1)[:, :length]
 
 
 def activation_groups(values: Tensor, scale: Tensor) -> Tensor:
@@ -72,11 +118,13 @@ def activation_groups(values: Tensor, scale: Tensor) -> Tensor:
 
 
 class Reference:
-    def __init__(self, weights: dict[str, Tensor]) -> None:
+    def __init__(self, weights: dict[str, Tensor], *, compact: bool = False) -> None:
         self.weights = weights
-        positive = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6], device="cuda")
+        self.compact = compact
+        device = next(iter(weights.values())).device
+        positive = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6], device=device)
         codes = torch.cat([positive, -positive])
-        byte = torch.arange(256, device="cuda")
+        byte = torch.arange(256, device=device)
         self.pairs = codes[torch.stack([byte % 16, byte // 16], dim=1)]
 
     def unpack(self, packed: Tensor, scales: Tensor) -> Tensor:
@@ -203,6 +251,40 @@ class Reference:
         output = (normalized.flatten(-2) * output_gate).to(BF16)
         return self.linear(prefix + ".out_proj", output)
 
+    def attention_mask(self, prefix: str, values: Tensor) -> Tensor:
+        batch, length, _ = values.shape
+        positions = torch.arange(length, device=values.device)
+        causal = positions[None, :] > positions[:, None]
+        groups = length // 4
+        if groups <= 512:
+            return causal
+        projection = self.linear(prefix + ".indexer.index_qk_proj", values)
+        queries, keys = projection.split([512, 128], dim=-1)
+        queries = queries.unflatten(-1, (4, 128))
+        queries = rotate(
+            normalize(queries, self.weights[prefix + ".indexer.q_layernorm.weight"])
+        )
+        keys = keys[:, : groups * 4].unflatten(1, (groups, 4))
+        pooled = keys.float().mean(2, keepdim=True).to(BF16)
+        keys = rotate(
+            normalize(pooled, self.weights[prefix + ".indexer.k_layernorm.weight"]),
+            stride=4,
+        )
+        scores = torch.einsum(
+            "bthd,bgd->bthg", queries.float(), keys.squeeze(2).float()
+        )
+        importance = scores.relu().sum(2) / math.sqrt(128)
+        complete = (positions[:, None] + 1) // 4
+        eligible = torch.arange(groups, device=values.device) < complete
+        importance.masked_fill_(~eligible, -torch.inf)
+        selected = importance.argsort(dim=-1, descending=True, stable=True)[..., :512]
+        skipped = eligible.expand(batch, -1, -1).clone()
+        skipped.scatter_(-1, selected, False)
+        suppressed = functional.pad(
+            skipped.repeat_interleave(4, dim=-1), (0, length % 4)
+        )
+        return (causal | suppressed).unsqueeze(1)
+
     def attention(self, prefix: str, values: Tensor) -> Tensor:
         query, gate = (
             self.linear(prefix + ".q_proj", values)
@@ -215,14 +297,14 @@ class Reference:
         key = rotate(normalize(key, self.weights[prefix + ".k_norm.weight"]))
         keys = key.repeat_interleave(8, dim=2).float()
         scores = torch.einsum("bthd,bshd->bhts", query.float(), keys) / 16
-        length = scores.size(-1)
-        mask = torch.ones(length, length, device=values.device, dtype=torch.bool).triu(
-            1
-        )
-        probabilities = scores.masked_fill_(mask, -torch.inf).softmax(-1).to(BF16)
-        result = torch.einsum(
-            "bhts,bshd->bthd", probabilities, value.repeat_interleave(8, dim=2)
-        )
+        mask = self.attention_mask(prefix, values)
+        if self.compact:
+            result = compact_attention(scores, mask, value)
+        else:
+            probabilities = scores.masked_fill_(mask, -torch.inf).softmax(-1).to(BF16)
+            result = torch.einsum(
+                "bhts,bshd->bthd", probabilities, value.repeat_interleave(8, dim=2)
+            )
         return self.linear(prefix + ".o_proj", (result * gate.sigmoid()).flatten(-2))
 
     def expert(self, prefix: str, values: Tensor) -> Tensor:
@@ -251,10 +333,8 @@ class Reference:
         return combined.view_as(inputs)
 
     def forward(self, tokens: Tensor) -> Tensor:
-        if tokens.ndim != 2 or not 1 <= tokens.size(1) <= 2048:
-            raise ValueError(
-                "the dense reference requires 1 to 2048 positions per sequence"
-            )
+        if tokens.ndim != 2 or not 1 <= tokens.size(1) <= 5000:
+            raise ValueError("the reference requires 1 to 5000 positions per sequence")
         embeddings = self.weights["embed_tokens.weight"][tokens]
         residual = embeddings.unsqueeze(-2).expand(-1, -1, 4, -1)
         for layer in range(40):
@@ -308,12 +388,13 @@ def main() -> None:
     parser.add_argument("directory", type=Path)
     parser.add_argument("input", type=Path)
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--compact", action="store_true")
     args = parser.parse_args()
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
     torch.backends.cudnn.allow_tf32 = False
     examples = json.loads(args.input.read_bytes())
-    model = Reference(load(args.directory))
+    model = Reference(load(args.directory), compact=args.compact)
     print("loaded", len(model.weights), "tensors", file=sys.stderr, flush=True)
     for _ in range(args.repeat):
         output = list(model.predictions([example["ids"] for example in examples]))

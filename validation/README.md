@@ -14,11 +14,12 @@ and [calibration contract](https://huggingface.co/local-inference-lab/Qwen4-35B-
 define the intended model. This is a second implementation of that model.
 It does not measure the quality of the original checkpoint.
 
-The evaluator uses dense attention up to 2,048 tokens. It cannot verify
-the sparse selector used for longer contexts. Routing ties go to the
-lower expert index. The evaluator rounds head logits to BF16 and uses the
-first maximum for token ties. The report gives the difference between the
-two highest reference logits for each disagreement.
+The short test uses dense attention. The [sparse comparison](sparse.md)
+extends the evaluator to 5,000 tokens and checks the effect of operation
+order. Routing ties go to the lower expert index. The evaluator rounds
+head logits to BF16 and uses the first maximum for token ties. The report
+gives the difference between the two highest reference logits for each
+disagreement.
 
 ## Reproduce the test
 
