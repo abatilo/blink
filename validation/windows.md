@@ -1,11 +1,10 @@
 # Test the context window
 
-Blink returned the exact build ID on all 100 retrieval prompts at
-131,072 tokens and all 100 at 262,144. All four two-file lookups
-passed at each budget after the relay fix. Each budget includes the
-answer. The median time to first text with weights resident rose
-from 26.73 to 54.69 seconds. The pilot delivery failure and the two
-shorter prompts that failed the formatting check appear below.
+Blink passed all 100 exact retrievals at each of 131,072, 262,144
+and 524,288 total tokens. At 524,288 tokens the median time to first
+text was 116.57 seconds with weights resident. The two-file task
+passed in three of four cases at that size. The model used its entire
+answer budget on an explanation in the fourth case.
 
 The main retrieval series used the [same published build](https://github.com/abatilo/blink/commit/0208cb735a4c61cc110422ce87fd8ee1d35f4ac8)
 and the [client with the relay exit check](https://github.com/abatilo/blink/tree/548a9d852bdce6ed97d3c668977ca15c79d7a994/client).
@@ -35,6 +34,7 @@ budget. Each sequence starts with zero cached tokens.
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 131,072 | 5,953 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 100/100 |
 | 262,144 | 11,911 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 100/100 |
+| 524,288 | 23,826 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 100/100 |
 
 The target per window is at least 99 of 100 correct, including all
 20 at 95%. For each seed, the client also asks for one token beyond
@@ -54,6 +54,7 @@ observations for even samples. The 90th percentile uses nearest rank.
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 131,072 | 26.73 | 26.76 | 27.39 | 25.73 | 5,094 | 44.4 |
 | 262,144 | 54.69 | 54.78 | 55.35 | 53.65 | 4,885 | 42.6 |
+| 524,288 | 116.57 | 117.11 | 117.25 | 115.47 | 4,540 | 39.1 |
 
 Each rate is the median of the individual trial rates. We divided
 the prompt length by the time the server took to process it. The decode rate
@@ -68,10 +69,11 @@ The longest client gap between visible fragments appears in the
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 131,072 | 3 | 20 | 20 | 2.81 | 0.88 | 360 | 38,897 | 60.3% |
 | 262,144 | 5 | 20 | 20 | 5.62 | 0.77 | 360 | 41,905 | 57.2% |
+| 524,288 | 6 | 20 | 20 | 11.25 | 0.95 | 360 | 47,921 | 51.0% |
 
-The [sandbox records](context-usage.csv) cover the main series. They
-give the host memory peak from
-the container control group. In one sandbox per budget the controller
+The [sandbox records](context-usage.csv) cover the main series.
+We measured host memory through the container control group.
+In one sandbox per budget the controller
 started `nvidia-smi` after the sandbox reached running state and sampled
 once per second for six minutes. The highest sample can miss a peak
 between readings or later in the run. Other sandboxes provide a single
@@ -93,6 +95,7 @@ The same strict answer rule applies.
 | 32,768 | Fail | 7.55 | 8.37 | None |
 | 131,072 | Pass | 27.24 | 27.88 | 3/3 |
 | 262,144 | Pass | 56.00 | 56.66 | 3/3 |
+| 524,288 | Pass | 117.95 | 118.62 | 2/3 |
 
 The first 512-token request hit the output limit. The harness discarded
 the answer and did not save the client times. A replay returned the
@@ -107,6 +110,12 @@ long windows. Together with seed 0, they cover service records near 25%,
 separate from the original seed, the 512-token replays and the repeat
 at 131,072. The short probes and the first 131,072-token two-file check
 used the pilot image with a 131,072-token capacity.
+
+At 524,288 tokens, the additional case with seed 4 ended after the
+model began explaining which service the configuration named. The
+16-token response cut off in the service name. It did not reach the
+requested build ID. We counted it as a failure. The first case and
+the other two additional cases returned exactly the requested IDs.
 
 ## Account for the pilot failure
 
