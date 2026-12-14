@@ -1,0 +1,20 @@
+## Intent & Decisions
+Test the native context limit after the three smaller windows. Keep 131072 as the default. The useful event is received by the client. A guest log alone cannot establish a valid answer.
+
+## Actions & Verification
+Ran 17 private GPU sandboxes for the primary 1M cases and three separate diagnostic sandboxes. Confirmed termination after each. Verified all 400 primary prompt hashes and client records across the four windows. Confirmed 80 overflow rejections, 80 fresh checks and all 80 deepest lookups. Recomputed timings from the CSV with the timeout ranked last. Checked 89 local links and the staged diff.
+
+## Errors & Mistakes
+The first reporting code assumed that all client answers and final resource queries were present. The run at seed 11 and 75 percent depth violated both assumptions. Kept the original failure and recorded only observed fields.
+
+## Attempts & Outcomes
+A separate replay of the timed-out case passed. Repeating the two-file case for seed 4 returned the same wrong service number. Separate lookups both passed. Shortening four prompts by eight rows gave three exact answers with more output space. None of these controls replace the scored trials.
+
+## Findings & Constraints
+The last primary window passed 99 of 100 single lookups and two of four two-file cases. Guest 22 reached its client deadline despite a completed server generation. Seed 11 spans two sandboxes. Tables count the failed trial once. No duration or hardware query was imputed. The clocks in the guest and at the controller have different origins.
+
+## Relevant Files & Commits
+Client at 548a9d8 checks the relay exit. Server at 0208cb7 is the pinned benchmark image. client/retrieval.py creates the primary fixtures. Commit 4036762 records the first 524288-token formatting failure.
+
+## Open Questions
+The cause of the relay timeout is unresolved. These cases do not establish general 1M instruction following or conversation quality.
