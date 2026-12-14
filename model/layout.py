@@ -1,9 +1,9 @@
 import hashlib
 import json
 import math
-from pathlib import Path
 import struct
 import sys
+from pathlib import Path
 
 
 def unique(pairs: list[tuple]) -> dict:
@@ -21,14 +21,17 @@ def inventory(directory: Path) -> dict:
     for shard in checkpoint["shards"]:
         with (directory / shard["name"]).open("rb") as file:
             header = file.read(shard["header_bytes"])
-        if (hashlib.sha256(header).hexdigest() != shard["header_sha256"]
-                or len(header) != 8 + int.from_bytes(header[:8], "little")):
+        if hashlib.sha256(header).hexdigest() != shard["header_sha256"] or len(
+            header
+        ) != 8 + int.from_bytes(header[:8], "little"):
             raise ValueError(shard["name"])
         tensors = json.loads(header[8:], object_pairs_hook=unique)
         tensors.pop("__metadata__", None)
         spans = []
         cursor = 0
-        for name, tensor in sorted(tensors.items(), key=lambda item: item[1]["data_offsets"]):
+        for name, tensor in sorted(
+            tensors.items(), key=lambda item: item[1]["data_offsets"]
+        ):
             begin, end = tensor["data_offsets"]
             size = math.prod(tensor["shape"]) * widths[tensor["dtype"]]
             if begin != cursor or end - begin != size or size <= 0:
@@ -101,8 +104,17 @@ def layout(tensors: dict) -> bytes:
             mxfp8(prefix + "v_proj", 512, 2048)
             mxfp8(prefix + "indexer.index_qk_proj", 640, 2048)
             mxfp8(prefix + "o_proj", 2048, 4096)
-            for name in ("q_norm", "k_norm", "indexer.q_layernorm", "indexer.k_layernorm"):
-                take(prefix + name + ".weight", "BF16", 128 if name.startswith("indexer") else 256)
+            for name in (
+                "q_norm",
+                "k_norm",
+                "indexer.q_layernorm",
+                "indexer.k_layernorm",
+            ):
+                take(
+                    prefix + name + ".weight",
+                    "BF16",
+                    128 if name.startswith("indexer") else 256,
+                )
         else:
             prefix = layer + "linear_attn."
             for name, rows in (("qkv", 8192), ("z", 4096), ("a", 32), ("b", 32)):

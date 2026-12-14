@@ -1,7 +1,6 @@
 import unittest
 
 import torch
-
 from reference import BF16, Reference, compact_attention, rotate
 
 

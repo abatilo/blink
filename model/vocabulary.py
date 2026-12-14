@@ -1,8 +1,8 @@
 import base64
 import hashlib
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 def read(path: Path, expected: str) -> bytes:
@@ -13,8 +13,14 @@ def read(path: Path, expected: str) -> bytes:
 
 
 def vocabulary(directory: Path) -> bytes:
-    model = read(directory / "tiktoken.model", "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315")
-    config = read(directory / "tokenizer_config.json", "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15")
+    model = read(
+        directory / "tiktoken.model",
+        "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
+    )
+    config = read(
+        directory / "tokenizer_config.json",
+        "905ca410d792e6ac350c8b3047f49ea51ab5e9a2e83f054226a68cf458112d15",
+    )
     tokens = []
     for line in model.splitlines():
         encoded, rank = line.split()
