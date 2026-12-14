@@ -255,6 +255,11 @@ token counts. Send the same `prompt_cache_key` only for turns from one
 session. Blink can reuse the last completed turn when the new prompt
 extends the exact token sequence. Omitting the key starts fresh.
 
+In [four follow-up comparisons near 128K](validation/prefix.md), reusing
+the prefix reduced median time to first text from 26.70 to 1.04 seconds
+for a 28-token extension. The guide includes a complete example that
+submits a second question in the same session.
+
 Pass OpenAI function definitions in `tools`. Use `tool_choice` of `auto`
 or `none`. Parameters must use an object schema. Blink supports nested
 properties, arrays, single types, required fields, boolean
