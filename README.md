@@ -106,6 +106,42 @@ from sandbox import API, Sandbox, terminate
 terminate(Sandbox.from_id(sys.argv[1], base_url=API).result())' "$SANDBOX_ID"
 ```
 
+## Send a prompt from your machine
+
+Use the same controller setup and `DIGEST` as [the benchmark](#measure-a-fresh-sandbox).
+Run this example in the `client` directory. Replace the question with
+your own. The command starts one billable sandbox, prints the answer
+as it arrives and stops the sandbox when the block exits.
+
+```sh
+uv run --locked python - "$DIGEST" "What is 2 + 2? Reply with just the digit." <<'PY'
+import sys
+
+from sandbox import connect, launch
+
+with launch(sys.argv[1]) as (sandbox, start):
+    with connect(sandbox, start + 180) as client:
+        with client.chat.completions.create(
+            model="blink",
+            messages=[{"role": "user", "content": sys.argv[2]}],
+            stream=True,
+            max_completion_tokens=128,
+        ) as stream:
+            finish = None
+            for event in stream:
+                for choice in event.choices:
+                    if choice.delta.content:
+                        print(choice.delta.content, end="", flush=True)
+                    finish = choice.finish_reason
+            print()
+            if finish != "stop":
+                raise RuntimeError(f"Unexpected finish reason {finish!r}")
+PY
+```
+
+The [tool example](client/probe.py) validates a synthetic file read
+and submits the result in a second request to the same server.
+
 ## Read the timing log
 
 The server logs timestamps in seconds since the process entered `main`.
