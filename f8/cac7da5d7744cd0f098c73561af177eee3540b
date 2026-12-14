@@ -1,0 +1,20 @@
+## Intent & Decisions
+Measure how much of the latency of a follow-up remains when Blink can retain the exact prefix. Use a distinct second question to rule out replaying the first answer. Alternate the order of the two conditions.
+
+## Actions & Verification
+Started one private RTX PRO 6000 Blackwell sandbox using the CI image from 0208cb7. Verified termination. Both tokenizers produced matching IDs for all 24 unique histories. All 36 requests returned the expected ID. The final fresh session had no cached tokens. Verified raw counts against server logs, reran the example offline against recorded requests and checked the links.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+The four near-128K pairs took a median 26.70 s to first text with a different key and 1.04 s on an exact extension. The other sizes bound how much time remains when prompt processing becomes inexpensive.
+
+## Findings & Constraints
+Each continuation adds 28 input tokens. The existing private SDK transport still sends the complete conversation. The client measures time to the first text for a response that it subsequently validates. One sandbox leaves machine variability unknown.
+
+## Relevant Files & Commits
+0208cb7 supplies the measured image. The client in client/sandbox.py relays over the private connection. src/chat.rs defines session eligibility.
+
+## Open Questions
+Future workloads should include longer extensions and interrupted tool loops.
