@@ -1,15 +1,16 @@
 # Test the context window
 
-Blink passed all 100 exact retrievals at each of 131,072, 262,144
-and 524,288 total tokens. At 524,288 tokens the median time to first
-text was 116.57 seconds with weights resident. The two-file task
-passed in three of four cases at that size. The model used its entire
-answer budget on an explanation in the fourth case.
+Blink returned the exact ID in all 100 single lookups at each of
+131,072, 262,144 and 524,288 tokens. At 1,048,576 tokens the client
+received 99 correct answers and timed out once. All 20 deepest lookups
+passed at each window. Two-file questions were harder. Blink passed
+four of four at the two smaller windows, three of four at 524,288 and
+two of four at 1,048,576. The default stays at 131,072 tokens.
 
 The main retrieval series used the [same published build](https://github.com/abatilo/blink/commit/0208cb735a4c61cc110422ce87fd8ee1d35f4ac8)
 and the [client with the relay exit check](https://github.com/abatilo/blink/tree/548a9d852bdce6ed97d3c668977ca15c79d7a994/client).
-Each sandbox had one RTX PRO 6000 Blackwell, eight requested CPU cores,
-20 GiB of host memory and a private listener. The server read the
+We requested one RTX PRO 6000 Blackwell, eight CPU cores and 20 GiB of
+host memory per sandbox. Each server listened on loopback. The server read the
 verified text weights directly from Hugging Face. These prompts used
 `--chunk=1024`. The server default is 256.
 
@@ -35,12 +36,38 @@ budget. Each sequence starts with zero cached tokens.
 | 131,072 | 5,953 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 100/100 |
 | 262,144 | 11,911 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 100/100 |
 | 524,288 | 23,826 | 20/20 | 20/20 | 20/20 | 20/20 | 20/20 | 100/100 |
+| 1,048,576 | 47,658 | 20/20 | 20/20 | 20/20 | 19/20 | 20/20 | 99/100 |
 
 The target per window is at least 99 of 100 correct, including all
 20 at 95%. For each seed, the client also asks for one token beyond
 the limit by reserving 17 tokens for the same prompt. It requires HTTP
 400 with the context limit error. After the five depths the client
 asks for `blue` and checks for the exact word with zero prefix reuse.
+
+### Account for the timeout at 1,048,576 tokens
+
+At 75% depth for seed 11, the guest logged 1,048,560 uncached input
+tokens, eight generated tokens and `finish=stop` after 262.253 seconds.
+The SDK reported `SandboxTimeoutError` for `/blink relay --wait` after
+1,246.38 seconds. That was the remaining time in a 3,400-second trial
+that covered two seeds. We did not record a complete client response.
+The answer is unknown. The attempt counts as a failure.
+
+A separate command to read CPU and GPU statistics also timed out.
+The server log and sandbox status remained available. We could not
+determine what caused the delivery failure. The [trial file](retrieval.csv)
+retains the error and the guest timings. Fields without a measurement
+are empty.
+
+We replayed the same user text in a separate sandbox. The SHA-256
+digest matched. With zero reused tokens, the replay delivered the
+correct ID in seven fragments. First text arrived after 264.79 seconds
+and the stream completed after 265.48 seconds. A fresh request then
+returned `blue` with zero cached tokens. We excluded this sandbox from
+the tables. The failed trial keeps its original score.
+
+The last depth for seed 11 and its fresh request ran in a new sandbox.
+We used one seed per sandbox for the rest of this window.
 
 ## Measure the time after loading
 
@@ -49,12 +76,15 @@ OpenAI SDK. The first text and completion times include request transfer
 and the relay. The server measures prompt processing through selection
 of the first generated token. The median averages the two center
 observations for even samples. The 90th percentile uses nearest rank.
+The timeout ranks after all delivered replies for client latency.
+Server metrics use every logged generation, including that attempt.
 
 | Budget | Median first text, s | 90th percentile, s | Median complete, s | Median prompt, s | Prompt tokens/s | Decode tokens/s |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 131,072 | 26.73 | 26.76 | 27.39 | 25.73 | 5,094 | 44.4 |
 | 262,144 | 54.69 | 54.78 | 55.35 | 53.65 | 4,885 | 42.6 |
 | 524,288 | 116.57 | 117.11 | 117.25 | 115.47 | 4,540 | 39.1 |
+| 1,048,576 | 263.30 | 264.39 | 264.01 | 261.95 | 4,003 | 33.5 |
 
 Each rate is the median of the individual trial rates. We divided
 the prompt length by the time the server took to process it. The decode rate
@@ -70,14 +100,26 @@ The longest client gap between visible fragments appears in the
 | 131,072 | 3 | 20 | 20 | 2.81 | 0.88 | 360 | 38,897 | 60.3% |
 | 262,144 | 5 | 20 | 20 | 5.62 | 0.77 | 360 | 41,905 | 57.2% |
 | 524,288 | 6 | 20 | 20 | 11.25 | 0.95 | 360 | 47,921 | 51.0% |
+| 1,048,576 | 17 | 20 | 20 | 22.50 | 0.94 | 360 | 59,953 | 38.8% |
 
 The [sandbox records](context-usage.csv) cover the main series.
+The `timeout_s` column gives the client deadline for the entire sandbox.
+The controller measured `request_to_running_s` from the launch request
+to the running state. It measured `running_to_closed_s` from that state
+to confirmed teardown, including any diagnostic work in the same guest.
+The `duration_s` column measures from the launch request through the
+final hardware query, before teardown. In total the primary sandboxes
+spent 0.83, 1.65, 3.44 and 8.07 hours from running state to confirmed
+teardown, in increasing order of context size. These are elapsed times.
+We do not have a billing measurement.
+
 We measured host memory through the container control group.
 In one sandbox per budget the controller
 started `nvidia-smi` after the sandbox reached running state and sampled
 once per second for six minutes. The highest sample can miss a peak
-between readings or later in the run. Other sandboxes provide a single
-post-run reading. The [memory calculation](execution.md#budget-device-memory)
+between readings or later in the run. The final hardware query succeeded
+in every sandbox except the one that timed out. Host peaks cover only
+the available readings. The [memory calculation](execution.md#budget-device-memory)
 includes the score workspace and projection tiles.
 
 ## Look up a service across two files
@@ -96,6 +138,7 @@ The same strict answer rule applies.
 | 131,072 | Pass | 27.24 | 27.88 | 3/3 |
 | 262,144 | Pass | 56.00 | 56.66 | 3/3 |
 | 524,288 | Pass | 117.95 | 118.62 | 2/3 |
+| 1,048,576 | Pass | 264.07 | 264.78 | 1/3 |
 
 The first 512-token request hit the output limit. The harness discarded
 the answer and did not save the client times. A replay returned the
@@ -116,6 +159,88 @@ model began explaining which service the configuration named. The
 16-token response cut off in the service name. It did not reach the
 requested build ID. We counted it as a failure. The first case and
 the other two additional cases returned exactly the requested IDs.
+
+We replayed the same 524,272 prompt tokens for seed 4 with a 192-token
+answer budget and a 1,048,576-token allocation. The replay had the
+same prompt hash and began with the full text from the failed trial. The model stopped
+after 48 tokens. It identified the correct active service (`svc-6557`)
+and build ID (`1838016`) but returned an explanation and Markdown.
+The replay also failed the exact answer rule. It does not replace the
+original trial or enter the cases at 1,048,576 tokens.
+
+### Separate the two lookups at 1,048,576 tokens
+
+For seed 4 the model returned the four digits of the active service
+name, `7963`. The question asked for its seven-digit build ID, `1838016`.
+The stream ended with `stop` after five tokens. The answer was wrong.
+
+We repeated the combined question in a fresh sandbox and asked each
+step separately. We kept all the records, zero prefix reuse and a
+16-token answer budget. Each request contained 1,048,560 input tokens.
+Blink and the Qwen encoder agreed on all three prompts.
+
+| Question | Expected | Received | First text, s | Complete, s |
+| --- | --- | --- | ---: | ---: |
+| Combined replay | 1838016 | 7963 | 264.36 | 264.97 |
+| Service number only | 7963 | 7963 | 263.40 | 264.01 |
+| Build ID with the service named | 1838016 | 1838016 | 263.46 | 264.15 |
+
+Both separate lookups passed. The same model failed to combine them
+twice. This test does not identify why. The two extra questions and
+the replay do not enter the primary scores.
+
+To regenerate these prompts, call `project(1048576, 4)` in
+[retrieval.py](../client/retrieval.py). For the combined replay,
+keep the original user text. For each separate question, keep all
+text before the last newline. Append the specified number of copies
+of `" x"`, one newline and the question.
+
+| Copies | Question |
+| ---: | --- |
+| 12 | Which service does current/app.toml name? Ignore obsolete files. Reply with the four digits only. |
+| 4 | What is the build_id in current/svc-7963.toml? Ignore obsolete files. Reply with the seven digits only. |
+
+Use the same `generate` call as the main test with a fresh cache key
+per request. The SHA-256 digests cover the UTF-8 user text.
+
+| Question | SHA-256 |
+| --- | --- |
+| Combined replay | `e52229c84dd6a1d0fbe62f0d12f248b6ffeee7eb367ba1895dd51776e7828572` |
+| Service number only | `d75f8722a73aca377ce434eda19dfba21c7b375541942ddbb58755438ec82a92` |
+| Build ID with the service named | `54804755ec3ccae383456601c4ce6e62c573219b6118003ce7ca5117c93b0317` |
+
+### Reserve more answer space at 1,048,576 tokens
+
+At seed 5 the original model response began an explanation and
+exhausted its 16-token limit during the service name. To investigate
+both failures, we shortened each of the four inputs. We removed the
+last eight unrelated build records and increased the answer budget
+to 192 tokens. Each resulting prompt had 1,048,384 tokens. All service
+files, obsolete files and questions stayed intact. Both encoders
+agreed on the new inputs.
+
+| Seed | Original exact | Shorter input exact | Contains correct ID | Output tokens | Complete, s |
+| ---: | --- | --- | --- | ---: | ---: |
+| 0 | Yes | Yes | Yes | 8 | 264.86 |
+| 4 | No | No | Yes | 65 | 267.55 |
+| 5 | No | Yes | Yes | 8 | 265.49 |
+| 6 | Yes | Yes | Yes | 8 | 265.58 |
+
+These times and output counts cover the shorter inputs. All four
+replies stopped normally. At seed 4 the model included the correct
+build ID in an explanation and repeated it with Markdown formatting.
+The strict score was three of four. Both the input and the answer
+budget changed, so we cannot attribute the difference to either alone.
+The original score remains two of four.
+
+Use these steps to rebuild the shorter user text for each seed.
+
+```python
+text, expected = project(1048576, seed)
+lines = text.splitlines(keepends=True)
+assert all(line.startswith("Batch") for line in lines[-10:-2])
+shorter = "".join(lines[:-10] + lines[-2:])
+```
 
 ## Account for the pilot failure
 

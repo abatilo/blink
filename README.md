@@ -137,8 +137,11 @@ including `used_bytes`, which samples device memory usage at that stage.
 
 ## Check a context window
 
-The [window results](validation/windows.md) show exact retrieval,
-request latency, GPU memory and the earlier delivery failure.
+The [window results](validation/windows.md) cover four context limits on
+one GPU. At the default 131,072 tokens, Blink passed 100 of 100 single
+lookups and four of four two-file questions. At 1,048,576 tokens, it
+passed 99 of 100 single lookups, with one delivery timeout. It passed
+two of four two-file questions. Longer windows remain experimental.
 
 Run a single retrieval case at 95% of the default context window.
 
@@ -159,9 +162,16 @@ its build ID in another file. Both files have obsolete alternatives.
 Omit both flags to try 5%, 25%, 50%, 75% and 95% in one sandbox. Use
 `--seed` values 0 through 19 for 100 different prompts at each window.
 The default window is 131,072 tokens. Set `--window` to 262144, 524288
-or 1048576 for a longer experiment. Use `--timeout` to set a deadline
-in seconds for the whole sandbox, including startup. The default is
-1,200 seconds. The larger windows can require separate trials per depth.
+or 1048576 for a longer experiment. The `--timeout` deadline covers
+the whole sandbox, including startup. Five lookups at 1,048,576 tokens
+take about 22 minutes after loading, longer than the default 1,200 seconds.
+
+Use a 2,400-second deadline for all five depths at that window.
+To run just the deepest lookup, append `--depth 95`.
+
+```sh
+uv run --locked --project client client/retrieval.py "$DIGEST" --window 1048576 --seed 0 --timeout 2400
+```
 
 ## Check the GPU
 
