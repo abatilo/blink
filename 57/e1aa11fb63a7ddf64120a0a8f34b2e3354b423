@@ -1,0 +1,20 @@
+## Intent & Decisions
+Keep the scripts that prepare the model and verify the sparse calculation consistent with the other Python tools.
+
+## Actions & Verification
+Ran Ruff 0.17.7 at the repository root against all 14 tracked Python files. Both lint and formatting passed. Compared each syntax tree and import inventory, regenerated the binary layout and vocabulary before and after formatting and matched both byte for byte. All three reference tests passed on the CPU.
+
+## Errors & Mistakes
+I first invoked the import sorter from the directory above the checkout. The inferred first-party packages changed with the working directory. The recorded checks use the repository root.
+
+## Attempts & Outcomes
+Checked the reported import order, then applied only formatting and import sorting. The Python code that computes the predictions did not change.
+
+## Findings & Constraints
+Use the repository root for the Ruff invocation. Separate subdirectories do not share an import root.
+
+## Relevant Files & Commits
+model/offsets.bin and model/vocabulary.bin are the release assets. The procedures in model/README.md regenerate them. 81ec017 added the numerical tests.
+
+## Open Questions
+None
