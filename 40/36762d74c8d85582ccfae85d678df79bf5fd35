@@ -1,0 +1,20 @@
+## Intent & Decisions
+Measure retrieval at 524288 total tokens on the same container and use independent histories to assess stale data. Score the multi-file cases separately.
+
+## Actions & Verification
+Ran six private GPU sandboxes and verified that all six reached completion. All 100 retrieval prompts passed, including 20 at 95 percent depth. Rejected 20 overflows and observed 20 fresh answers. Verified prompt digests, 524272 prompt tokens per request, no reuse, device measurements and 87 local links.
+
+## Errors & Mistakes
+None
+
+## Attempts & Outcomes
+For the second two-file prompt the model began an explanation and hit the 16-token limit in a partial service name. No ID was returned. Retain the failure and check the same prompt with additional output space in the larger context.
+
+## Findings & Constraints
+The largest device sample was 47921 MiB. The median client latency was 116.57 seconds for a resident model, including the transfer of the prompt. This timing excludes startup and the separate overflow request. Only the single-record task passed every trial.
+
+## Relevant Files & Commits
+6ac256d has the 262144-token data. Use client/retrieval.py for exact inputs. The same image from 0208cb7 and client from 548a9d8 isolate changes in prompt length.
+
+## Open Questions
+Measure 1048576 separately and check whether a longer answer reveals the service ID on the 524288 seed 4 case. Preserve the original failure regardless of the replay.
