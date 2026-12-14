@@ -1,0 +1,20 @@
+## Intent & Decisions
+Test whether the compact attention comparison generalizes to two previously unscored histories. Keep the held-out IDs, the implementation and the 9,990-match threshold fixed before measurement.
+
+## Actions & Verification
+Ran one private RTX PRO 6000 Blackwell sandbox with the 81ec017 CI image and verified termination. Verified nine model files and the three sparse reference tests. Ran each calculation twice, then scored the exact inputs with 256 and 1,024 tokens per chunk. Confirmed identical results between repeats and between chunk sizes. Regenerated both pairs of inputs, compared every published file hash, reran the checker on both chunk sizes, and verified the table and 103 documentation links.
+
+## Errors & Mistakes
+I initially checked whether every argmax ID was the first element of topk(5). This assertion fails on tied scores. Inspected those scores directly and checked that the chosen ID has the highest score. The published checker already used argmax and needed no changes. In a separate audit of the startup table I initially tried its unique case ID for pairing. The two observations share a block and workload. Grouping by both reproduced the published medians and the number of wins.
+
+## Attempts & Outcomes
+The ordinary calculation matched 8,676 of 10,000 positions and failed the threshold. The compact calculation matched 10,000 and passed. Retain both outcomes. No changes to either method followed scoring.
+
+## Findings & Constraints
+Exactly 88 of the 1,324 ordinary mismatches involved equal top scores. The first mismatch occurs before sparse attention. Compact agreement tests the specified order of operations and does not imply portability across numerical methods.
+
+## Relevant Files & Commits
+81ec017 fixed the inputs in validation/positions.py and both calculations in validation/reference.py. validation/compare.py checks the two repeats, reports differences and applies the same threshold.
+
+## Open Questions
+Quality relative to the official FP8 model remains inconclusive for coding. Other attention backends and other GPUs can have different numerical behavior.
